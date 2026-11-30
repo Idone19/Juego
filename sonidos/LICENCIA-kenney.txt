@@ -1,0 +1,11 @@
+Sonidos de Kenney (www.kenney.nl) - Licencia Creative Commons Zero (CC0)
+http://creativecommons.org/publicdomain/zero/1.0/
+Uso libre en proyectos personales, educativos y comerciales. Dar crédito no es obligatorio.
+
+Packs usados:
+- Impact Sounds  -> footstep_concrete_*.ogg, linterna/impactMetal_light_*.ogg
+- Interface Sounds -> linterna/glitch_*.ogg
+- RPG Audio      -> linterna/metalClick.ogg, linterna/metalLatch.ogg, linterna/beltHandle1.ogg,
+                    mapa/bookFlip*.ogg, mapa/cloth2.ogg
+- RPG Audio (creaks) -> entidades/creak*.ogg
+- RPG Audio (pasos)  -> corredor/footstep0*.ogg

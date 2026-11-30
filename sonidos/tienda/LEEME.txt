@@ -1,0 +1,7 @@
+Canción de la tienda: "safe room" de nicopatty.
+
+Poné acá el archivo de audio con este nombre (cualquiera de estos formatos):
+  safe_room.mp3   o   safe_room.ogg   o   safe_room.wav   o   safe_room.m4a
+
+El juego lo detecta solo y lo pasa en bucle mientras estás en la tienda.
+Si no está, suena la música tranquila generada por código.
