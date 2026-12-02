@@ -1186,15 +1186,12 @@ local entGui = Instance.new("SurfaceGui")
 entGui.Face = Enum.NormalId.Front
 entGui.LightInfluence = 0
 entGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-entGui.CanvasSize = Vector2.new(ENT.SPRITE_SIZE, ENT.SPRITE_SIZE)
 entGui.Parent = entPart
 local entStrips = {}
-local entStripPx = ENT.SPRITE_SIZE / ENT.STRIPS
 for i = 0, ENT.STRIPS - 1 do
 	local img = Instance.new("ImageLabel")
 	img.BackgroundTransparency = 1
 	img.BorderSizePixel = 0
-	img.ImageRectSize = Vector2.new(entStripPx, ENT.SPRITE_SIZE)
 	img.Size = UDim2.fromScale(1 / ENT.STRIPS, 1)
 	img.Position = UDim2.fromScale(i / ENT.STRIPS, 0)
 	img.Parent = entGui
@@ -1269,33 +1266,46 @@ local function destroyEntityAudio()
 	if not entAudio then
 		return
 	end
-	entAudio.chatter:Destroy()
-	entAudio.ring:Destroy()
+	for _, loop in entAudio.loops do
+		loop:Destroy()
+	end
 	entAudio = nil
 end
 
+-- Cada capa en bucle: { vol, volT, rate, rateT, base }; el volumen final es
+-- master * vol (ya dividido por lo que se amplificó al grabarlo)
 local function startEntityAudio(e)
 	destroyEntityAudio()
 	local snd = e.def.sounds
 	entAudio = {
+		typeId = e.typeId,
 		stopping = false,
 		stopAt = 0,
 		master = 0,
 		masterT = 0,
-		chatterVol = 0,
-		chatterT = 0,
-		chatterRate = 18,
-		chatterRateT = 18,
-		ringVol = 0,
-		ringT = 0,
-		noteIndex = 0,
-		nextNote = 0,
-		nextGiggle = now() + 1.5 + math.random() * 2.5,
-		chatter = entSound(snd.Castaneteo, true),
-		ring = entSound(snd.Pitido, true),
+		loops = {},
+		layers = {},
 	}
-	entAudio.chatter:Play()
-	entAudio.ring:Play()
+	local function layer(name: string, id: string, rate: number)
+		local sound = entSound(id, true)
+		sound:Play()
+		entAudio.loops[name] = sound
+		entAudio.layers[name] = { vol = 0, volT = 0, rate = rate, rateT = rate, base = rate }
+	end
+	if e.typeId == "muneca" then
+		layer("chatter", snd.Castaneteo, 18)
+		layer("ring", snd.Pitido, 1)
+		entAudio.noteIndex = 0
+		entAudio.nextNote = 0
+		entAudio.nextGiggle = now() + 1.5 + math.random() * 2.5
+	elseif e.typeId == "sombra" then
+		layer("breath", snd.Respiracion, 1)
+		layer("rumble", snd.Retumbo, 1)
+		layer("rattle", snd.Estertor, 24)
+		layer("cluster", snd.Acorde, 1)
+		entAudio.layers.rumble.volT = 0.55 / 0.45
+		entAudio.cycleStart = now()
+	end
 end
 
 local function stopEntityAudio()
@@ -1309,16 +1319,8 @@ local function midiToFreq(m: number): number
 	return 440 * 2 ^ ((m - 69) / 12)
 end
 
--- updateEntityAudio + presenceMuneca.update de la web
-local function updateEntityAudio(e)
-	local a = entAudio
-	if not a or a.stopping then
-		return
-	end
-	local near = math.max(0, 1 - math.abs(e.cellX + 0.5 - state.x) / 7)
-	a.masterT = 0.34 * near * near * math.max(0, e.alpha)
-	local d = e.danger
-	local t = now()
+-- presenceMuneca.update de la web
+local function updateMunecaAudio(e, a, d: number, t: number)
 	-- caja de música: cada vez más lenta y desafinada con el peligro
 	if t >= a.nextNote then
 		local melody = e.def.melody
@@ -1335,9 +1337,52 @@ local function updateEntityAudio(e)
 		entOneShot(list[math.random(1, #list)], a.master * 0.9 * (0.16 + d * 0.2) / 0.5, 1 + d * 0.25)
 		a.nextGiggle = t + (2.2 + math.random() * 4) * (1 - d * 0.7)
 	end
-	a.chatterT = if d > 0.25 then 0.25 * d else 0
-	a.chatterRateT = 18 + d * 14
-	a.ringT = 0.03 * d * d
+	a.layers.chatter.volT = if d > 0.25 then 0.25 * d else 0
+	a.layers.chatter.rateT = 18 + d * 14
+	a.layers.ring.volT = 0.03 * d * d / 0.45
+end
+
+-- presenceSombra.update de la web (Boba)
+local function updateSombraAudio(e, a, d: number, t: number)
+	-- la respiración se acelera con el peligro
+	local speed = 1 + d * 1.3
+	local inhale = 1.6 / speed
+	local exhale = 2.2 / speed
+	local phase = t - a.cycleStart
+	if phase > inhale + exhale then
+		a.cycleStart = t
+		phase = 0
+	end
+	local exhaling = phase >= inhale
+	local level
+	if not exhaling then
+		level = math.sin(phase / inhale * math.pi) * 0.55
+	else
+		level = math.sin((phase - inhale) / exhale * math.pi) * 0.85
+	end
+	a.layers.breath.volT = level * (0.7 + d * 0.6) / 1.961
+	-- estertor al exhalar (y siempre que el peligro es alto)
+	local rattling = (exhaling and d > 0.1) or d > 0.6
+	a.layers.rattle.volT = (if rattling then 0.12 + d * 0.35 else 0) / 1.758
+	a.layers.rattle.rateT = 18 + math.random() * 14
+	a.layers.cluster.volT = 0.25 * d / 0.292
+end
+
+-- updateEntityAudio de la web
+local function updateEntityAudio(e)
+	local a = entAudio
+	if not a or a.stopping then
+		return
+	end
+	local near = math.max(0, 1 - math.abs(e.cellX + 0.5 - state.x) / 7)
+	a.masterT = 0.34 * near * near * math.max(0, e.alpha)
+	local d = e.danger
+	local t = now()
+	if a.typeId == "muneca" then
+		updateMunecaAudio(e, a, d, t)
+	elseif a.typeId == "sombra" then
+		updateSombraAudio(e, a, d, t)
+	end
 	-- latidos (comunes a todas): se aceleran con el peligro
 	if d > 0.12 and t - e.lastBeat > 1.0 - d * 0.6 then
 		e.lastBeat = t
@@ -1352,12 +1397,12 @@ local function applyEntityAudio(dt: number)
 	end
 	local target = if a.stopping then 0 else a.masterT
 	a.master = approach(a.master, target, if a.stopping then 0.12 else 0.1, dt)
-	a.chatterVol = approach(a.chatterVol, a.chatterT, 0.08, dt)
-	a.chatterRate = approach(a.chatterRate, a.chatterRateT, 0.2, dt)
-	a.ringVol = approach(a.ringVol, a.ringT, 0.1, dt)
-	a.chatter.Volume = a.master * a.chatterVol
-	a.chatter.PlaybackSpeed = a.chatterRate / 18
-	a.ring.Volume = a.master * a.ringVol / 0.45
+	for name, l in a.layers do
+		l.vol = approach(l.vol, l.volT, 0.08, dt)
+		l.rate = approach(l.rate, l.rateT, 0.05, dt)
+		a.loops[name].Volume = a.master * l.vol
+		a.loops[name].PlaybackSpeed = l.rate / l.base
+	end
 	if a.stopping and now() > a.stopAt + 0.8 then
 		destroyEntityAudio()
 	end
@@ -1406,11 +1451,14 @@ local function spawnEntity(forcedType: string?): boolean
 		lastBeat = 0,
 	}
 	local look = entityLook(entity)
+	local sw, sh = def.sprite.w, def.sprite.h
+	entGui.CanvasSize = Vector2.new(sw, sh)
 	for _, img in entStrips do
 		img.Image = look.image
+		img.ImageRectSize = Vector2.new(sw / ENT.STRIPS, sh)
 	end
 	local h = def.height * Config.WALL_HEIGHT
-	entPart.Size = Vector3.new(h, h, 0.05) -- las imágenes son cuadradas
+	entPart.Size = Vector3.new(h * sw / sh, h, 0.05)
 	entSoundPart.Position = Vector3.new((spot.cx + 0.5) * C, Config.EYE_HEIGHT, (spot.row + 0.5) * C)
 	-- modo de prueba: dónde apareció (columna y lado)
 	workspace:SetAttribute("PruebaEntidadEn", string.format("%d %s", spot.cx, if spot.row < CY then "A" else "D"))
@@ -1551,7 +1599,7 @@ local function updateEntityVisual()
 		local visible = u >= 0 and u < 1 and (not e.fading or math.random() <= e.alpha)
 		img.Visible = visible
 		if visible then
-			img.ImageRectOffset = Vector2.new(math.floor(u * ENT.SPRITE_SIZE), 0)
+			img.ImageRectOffset = Vector2.new(math.floor(u * e.def.sprite.w), 0)
 			img.ImageColor3 = shade
 		end
 	end
@@ -1578,6 +1626,10 @@ scareWhite.Visible = false
 local scareBlack = frame(deathView, BLACK, 1)
 scareBlack.Size = UDim2.fromScale(1, 1)
 scareBlack.ZIndex = 3
+local scareFlash = frame(deathView, Color3.new(1, 1, 1), 0.82) -- destellos de contraste
+scareFlash.Size = UDim2.fromScale(1, 1)
+scareFlash.ZIndex = 3
+scareFlash.Visible = false
 local staticLines = {}
 for i = 1, 14 do
 	local l = frame(deathView, Color3.new(1, 1, 1), 1)
@@ -1623,6 +1675,7 @@ function killPlayer(typeId: string)
 		typeId = typeId,
 		duration = if def then def.scareDuration else BOB.SCARE_DURATION,
 		look = if def then def.looks[def.look] else nil,
+		style = if def then def.scareStyle else "ojo",
 		steps = state.step,
 		title = lines[math.random(1, #lines)],
 		sub = Config.DEATH_SUBLINES[math.random(1, #Config.DEATH_SUBLINES)],
@@ -1659,7 +1712,44 @@ local function updateGameOver()
 	deathSub.Visible = not inScare
 	deathSteps.Visible = not inScare
 	deathRetry.Visible = false
-	if inScare and gameOver.look then
+	scareFlash.Visible = false
+	if inScare and gameOver.style == "sombra" then
+		-- Susto de Boba: oscuridad, la figura parpadea chiquita a lo lejos... y de
+		-- golpe el ojo llena la pantalla y se sigue acercando
+		scareBlack.Visible = false
+		scareWhite.Visible = false
+		local def = Config.ENTITY_TYPES.sombra
+		local aspect = def.sprite.w / def.sprite.h
+		scareImg.Image = gameOver.look.scare
+		scareImg.ImageRectSize = Vector2.zero
+		scareImg.ImageRectOffset = Vector2.zero
+		scareImg.ImageColor3 = Color3.new(1, 1, 1)
+		local hitAt = 0.8 -- coincide con el golpe de sonidos/sustos/boba.mp3
+		if t < hitAt then
+			showStatic(0, 0)
+			local h = viewH * (0.25 + t * 0.25)
+			scareImg.Visible = math.random() < 0.35
+			scareImg.Size = UDim2.fromOffset(h * aspect, h)
+			scareImg.Position = UDim2.fromOffset(viewW / 2, viewH / 2)
+			return
+		end
+		local k = t - hitAt
+		local h = viewH * (2.6 + k * 0.5)
+		local w = h * aspect
+		local eye = def.scareEye
+		local shake = 14 * math.max(0.25, 1 - k) * (viewH / 450)
+		-- la imagen se ubica por su centro: se corre para que el ojo quede en el medio
+		scareImg.Visible = true
+		scareImg.Size = UDim2.fromOffset(w, h)
+		scareImg.Position = UDim2.fromOffset(
+			viewW / 2 + w * (0.5 - eye[1]) + (math.random() - 0.5) * shake,
+			viewH / 2 + h * (0.5 - eye[2]) + (math.random() - 0.5) * shake
+		)
+		scareFlash.Visible = math.random() < 0.3
+		showStatic(10, 0.12)
+		return
+	end
+	if inScare and gameOver.style == "muneca" then
 		-- Susto de la Muñeca: destello blanco, la cara se abalanza de golpe y
 		-- queda temblando, con parpadeos en negativo
 		scareBlack.Visible = false

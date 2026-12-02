@@ -152,7 +152,6 @@ Config.ENTITY = {
 	LINGER_LIMIT = 3.5,
 	FADE_OUT = 0.9,
 	STRIPS = 32,
-	SPRITE_SIZE = 512, -- las imágenes son de 512x512
 }
 
 Config.ENTITY_TYPES = {
@@ -161,6 +160,8 @@ Config.ENTITY_TYPES = {
 	muneca = {
 		height = 0.55, -- en alturas de pared
 		elevation = 0.3,
+		sprite = { w = 512, h = 512 }, -- tamaño de la imagen difuminada
+		scareStyle = "muneca",
 		look = "oscura", -- "oscura" o "clara"
 		looks = {
 			oscura = { -- muneca_vidriera_03.jpg
@@ -190,8 +191,32 @@ Config.ENTITY_TYPES = {
 		-- notas MIDI de la caja de música
 		melody = { 76, 79, 81, 79, 76, 72, 74, 76, 74, 71, 67, 69, 71, 72, 71, 69 },
 	},
+	-- Boba (imagenes/Entidad2.png; en el código de la web se llama "sombra")
+	sombra = {
+		height = 0.95,
+		elevation = 0.0,
+		sprite = { w = 410, h = 512 },
+		scareStyle = "sombra",
+		look = "normal",
+		looks = {
+			normal = {
+				image = "rbxassetid://131144329425453", -- Entidad2.png difuminada
+				scare = "rbxassetid://123860269921246", -- Entidad2.png tal cual
+			},
+		},
+		scareSound = "rbxassetid://113969812029081", -- sonidos/sustos/boba.mp3
+		scareVolume = 1.0,
+		scareDuration = 2.3,
+		scareEye = { 0.53, 0.37 }, -- dónde está el ojo en la imagen
+		sounds = {
+			Respiracion = "rbxassetid://121299236491337", -- bucle: grabado x1,961
+			Retumbo = "rbxassetid://74212439893823", -- bucle: 32 + 35,5 Hz a 0,45
+			Estertor = "rbxassetid://109237746967423", -- bucle: 24 Hz, grabado x1,758
+			Acorde = "rbxassetid://93880633764114", -- bucle de 20 s, grabado x0,292
+		},
+	},
 }
-Config.ENTITY_POOL = { "muneca" } -- Boba se suma cuando esté lista
+Config.ENTITY_POOL = { "muneca", "sombra" }
 
 Config.STEPS_TO_MAX_TENSION = 300
 Config.SHOP_CALM_COLUMNS = 40 -- antes de la puerta no aparecen entidades
@@ -199,6 +224,7 @@ Config.SHOP_CALM_COLUMNS = 40 -- antes de la puerta no aparecen entidades
 -- Pantalla de muerte (frases de la web)
 Config.DEATH_LINES = {
 	muneca = { "ずっといっしょにあそぼう", "もうわたしのにんぎょう" },
+	sombra = { "見てはいけなかった", "今度は彼女があなたを見ている" },
 	ojo ={ "ずっと後ろにいた", "一度も目を離さなかった" },
 }
 Config.DEATH_SUBLINES = {
