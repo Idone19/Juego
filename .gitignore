@@ -1,2 +1,6 @@
-﻿.claude/
+.claude/
 __pycache__/
+# Roblox: archivos generados con rojo build y el programa rojo
+*.rbxl
+*.rbxlx
+roblox/rojo.exe

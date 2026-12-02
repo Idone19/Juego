@@ -1,0 +1,61 @@
+# Night Runner en Roblox
+
+Versión de Roblox del juego. La versión web (carpeta de arriba) **no se toca**:
+quedó guardada en GitHub con la etiqueta `version-web`.
+
+El código está en Luau dentro de `src/` y se pasa a Roblox Studio con
+**Rojo** (gratis), así todo queda guardado en GitHub y no solo dentro de Studio.
+
+## Qué hay por ahora (parte 1)
+
+- El pasillo infinito con los huecos, generado igual que en la web
+  (cambia en cada partida). Las casillas son cuadradas: las imágenes de las
+  paredes ya no se estiran.
+- **W**: un paso adelante · **S**: mirar atrás · **A / D**: mirar a un hueco.
+- Contador de pasos `歩` y avisos `◄ A` / `D ►`.
+- Niebla negra y piso a cuadros. La puerta del paso 1000 (por ahora solo una pared roja).
+
+## Cómo probarlo
+
+1. Instalá **Roblox Studio** (https://create.roblox.com).
+2. Bajá **Rojo**: en https://github.com/rojo-rbx/rojo/releases bajá el archivo
+   `rojo-...-windows-x86_64.zip`, descomprimilo y dejá `rojo.exe` en esta carpeta
+   (`Juego/roblox`).
+3. Abrí una terminal en `Juego/roblox` y ejecutá:
+
+   ```
+   .\rojo.exe build -o NightRunner.rbxl
+   ```
+
+4. Abrí `NightRunner.rbxl` con Roblox Studio y apretá **Play** (F5).
+
+### Para trabajar sin tener que reconstruir cada vez (opcional)
+
+1. En Studio: **Toolbox → Plugins → buscar "Rojo"** e instalarlo.
+2. En la terminal: `.\rojo.exe serve`
+3. En Studio, en la pestaña del plugin Rojo: **Connect**. Cada cambio en `src/`
+   aparece solo en Studio.
+
+## Subir imágenes y sonidos
+
+Roblox no usa los archivos directamente: hay que subirlos y usar su ID.
+
+1. En Studio: **View → Asset Manager → Import** (o "Bulk Import") y elegí, por
+   ejemplo, `imagenes/Gatito.webp` (si no lo acepta, convertilo a PNG).
+2. Clic derecho sobre la imagen subida → **Copy Asset ID**.
+3. Pegalo en `src/shared/Config.luau`, por ejemplo:
+   `Gato = "rbxassetid://1234567890",`
+4. Igual para los pasos (`sonidos/footstep_concrete_000.ogg` …) en
+   `Config.SOUNDS.Pasos`.
+
+Roblox revisa (modera) todo lo que se sube. Los sonidos tienen un límite de
+subidas por mes según la cuenta.
+
+## Lo que falta (próximas partes)
+
+1. Linterna, objetos de los huecos, inventario y mapa.
+2. Entidades, una por una (Bob, la Muñeca, el Observador, Boba, el Corredor,
+   Niño, el Asaltador, alucinaciones, el maniquí del pasillo, el cartel…).
+3. Eventos: temblor, vidrio, gatito, aviso de entidades, ambiente.
+4. La tienda (con el maniquí 3D) y la habitación del personal.
+5. Pasar los sonidos generados por código a archivos de audio.

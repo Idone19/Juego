@@ -1,0 +1,41 @@
+{
+  "name": "NightRunner",
+  "tree": {
+    "$className": "DataModel",
+
+    "ReplicatedStorage": {
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    },
+
+    "Players": {
+      "$properties": {
+        "CharacterAutoLoads": false
+      }
+    },
+
+    "Lighting": {
+      "$properties": {
+        "Ambient": [1, 1, 1],
+        "OutdoorAmbient": [1, 1, 1],
+        "Brightness": 0,
+        "ClockTime": 0,
+        "GlobalShadows": false,
+        "EnvironmentDiffuseScale": 0,
+        "EnvironmentSpecularScale": 0,
+        "FogColor": [0, 0, 0],
+        "FogStart": 0,
+        "FogEnd": 160
+      }
+    }
+  }
+}
