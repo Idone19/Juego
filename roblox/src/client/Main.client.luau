@@ -417,6 +417,7 @@ local function tryPickup()
 		return
 	end
 	it.picked = true
+	it.decal.Transparency = 1 -- desaparece del hueco en el acto
 	table.insert(inventory, it.type)
 	playPickupSound(it.type)
 	local hint = if it.def.hint then "（" .. it.def.hint .. "）" else ""
@@ -428,7 +429,7 @@ local function updateItemVisuals()
 	for _, it in items do
 		local p = it.part.Position
 		it.part.CFrame = CFrame.lookAt(p, Vector3.new(camPos.X, p.Y, camPos.Z))
-		it.decal.Transparency = if itemLit(it) then 0 else 1
+		it.decal.Transparency = if itemLit(it) and not it.picked then 0 else 1
 	end
 end
 
@@ -849,7 +850,8 @@ local function updateLighting()
 	warm.ImageTransparency = 1 - 0.12 * i
 	flickerDark.BackgroundTransparency = 1 - (1 - i) * outsideDark
 	-- afuera del círculo: arriba, abajo, izquierda y derecha
-	local l, t, rr, b = cx - r, cy - r, cx + r, cy + r
+	-- (se superponen un píxel con el círculo para que no quede una rendija clara)
+	local l, t, rr, b = cx - r + 1, cy - r + 1, cx + r - 1, cy + r - 1
 	beamOut[1].Position = UDim2.fromOffset(0, 0)
 	beamOut[1].Size = UDim2.fromOffset(viewW, math.max(0, t))
 	beamOut[2].Position = UDim2.fromOffset(0, b)
@@ -883,6 +885,12 @@ local function updateLook(dt: number)
 			target = LOOK_KEYS[key].angle
 			break
 		end
+	end
+	-- Modo de prueba (solo desde la línea de comandos de Studio):
+	--   workspace:SetAttribute("PruebaMirar", -math.pi/2)  -> fija hacia dónde mira
+	local forced = workspace:GetAttribute("PruebaMirar")
+	if typeof(forced) == "number" then
+		target = forced
 	end
 	state.lookTarget = target
 	local k = 1 - (1 - Config.LOOK_SMOOTH) ^ (dt * 60)
@@ -975,6 +983,14 @@ updateWorld()
 updateItemSpawns()
 local lastColumn = math.floor(state.x)
 RunService.RenderStepped:Connect(function(dt)
+	-- Modo de prueba: workspace:SetAttribute("PruebaIr", 40) -> salta a la columna 40
+	local go = workspace:GetAttribute("PruebaIr")
+	if typeof(go) == "number" then
+		workspace:SetAttribute("PruebaIr", nil)
+		state.move = nil
+		state.x = math.floor(go) + 0.5
+		state.step = math.floor(go) - 1
+	end
 	updateLook(dt)
 	updateMove(dt)
 	updateFlashlight(dt)
