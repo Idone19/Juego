@@ -1,0 +1,13 @@
+VOCES (grabaciones reales del proyecto Lingua Libre, en Wikimedia Commons)
+
+abunai.wav  <- "LL-Q5287 (jpn)-Fukujinzuke-危ない.wav"  (危ない = ¡cuidado! / ¡peligro!)
+kiken.wav   <- "LL-Q5287 (jpn)-Fukujinzuke-危険.wav"    (危険 = peligro)
+
+Autora: Fukujinzuke (https://commons.wikimedia.org/wiki/User:Fukujinzuke)
+Licencia: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) — se puede usar nombrando a la autora.
+https://commons.wikimedia.org/wiki/File:LL-Q5287_(jpn)-Fukujinzuke-危ない.wav
+https://commons.wikimedia.org/wiki/File:LL-Q5287_(jpn)-Fukujinzuke-危険.wav
+
+IMAGEN imagenes/advertencia.png
+"Triangle warning sign (black and yellow).svg" de Fry1989 — dominio público.
+https://commons.wikimedia.org/wiki/File:Triangle_warning_sign_(black_and_yellow).svg

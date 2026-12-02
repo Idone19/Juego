@@ -34,6 +34,69 @@ body {
   place-items: center;
 }
 
+/* ── Barra de volumen (abajo a la izquierda) ── */
+.volume {
+  position: fixed;
+  left: 14px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 6px;
+  background: rgba(6, 0, 0, 0.72);
+  border: 1px solid rgba(120, 10, 10, 0.55);
+  box-shadow: 0 0 18px rgba(90, 0, 0, 0.45);
+  z-index: 10;
+}
+
+.volume-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  color: #c9b8a6;
+  flex-shrink: 0;
+}
+
+.volume-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+/* Al máximo: el ojo de Bob, recortado en un círculo */
+.volume-icon.eye {
+  border-radius: 50%;
+  background: #000 url('imagenes/bob-eye-horror-evil.gif') center / 230% auto no-repeat;
+  box-shadow: 0 0 0 1px rgba(160, 0, 0, 0.8), 0 0 14px 3px rgba(200, 0, 0, 0.55);
+}
+
+.volume-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 130px;
+  height: 6px;
+  background: linear-gradient(to right, #8a0b0b var(--fill, 80%), #2a1010 var(--fill, 80%));
+  border: 1px solid #3a0a0a;
+  outline: none;
+  cursor: pointer;
+}
+
+.volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 18px;
+  background: #d9c9b4;
+  border: 1px solid #3a0a0a;
+}
+
+.volume-slider::-moz-range-thumb {
+  width: 12px;
+  height: 18px;
+  background: #d9c9b4;
+  border: 1px solid #3a0a0a;
+  border-radius: 0;
+}
+
 /* El tamaño lo pone script.js (pantalla 4:3 centrada) */
 canvas {
   display: block;

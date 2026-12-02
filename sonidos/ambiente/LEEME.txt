@@ -1,0 +1,12 @@
+SONIDOS DE AMBIENTE (todos CC0: dominio público, sin obligación de dar crédito)
+Bajados de OpenGameArt.org. No son generados con IA.
+
+cueva_viento_gotas.ogg  <- "Loopable Dungeon Ambience" de JaggedStone (2014)
+                           https://opengameart.org/content/loopable-dungeon-ambience
+viento_silbido.ogg      <- "wind whoosh loop" de SketchMan3 (2019)
+                           https://opengameart.org/content/wind-whoosh-loop
+fondo_insistente.ogg    <- "Insistent: background loop" de yd (2012)
+                           https://opengameart.org/content/insistent-background-loop
+viento_campo.wav        <- "Park ambiences" de Thimras (2022), grabación real (park_ambience_wind.wav)
+                           https://opengameart.org/content/park-ambiences
+                           Recortado a 2 minutos, en mono a 24 kHz y con empalme para que se repita sin cortes.

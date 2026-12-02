@@ -7,13 +7,19 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <title>Night Runner</title>
     <!-- ?v=...: al cambiar el número, el navegador baja el archivo de nuevo -->
-    <link rel="stylesheet" href="style.css?v=20261128" />
+    <link rel="stylesheet" href="style.css?v=20261201b" />
   </head>
   <body>
     <main class="game-shell">
       <canvas id="gameCanvas" width="900" height="560" aria-label="Juego en primera persona"></canvas>
     </main>
 
-    <script src="script.js?v=20261128"></script>
+    <!-- Volumen: al máximo, el parlante se convierte en el ojo -->
+    <div class="volume" id="volume">
+      <span class="volume-icon" id="volumeIcon" aria-hidden="true"></span>
+      <input class="volume-slider" id="volumeSlider" type="range" min="0" max="100" step="1" aria-label="Volumen" />
+    </div>
+
+    <script src="script.js?v=20261201b"></script>
   </body>
 </html>

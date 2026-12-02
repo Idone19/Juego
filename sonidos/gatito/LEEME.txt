@@ -1,0 +1,14 @@
+GATITO BEBÉ (pared rarísima)
+
+imagenes/gatito_bebe.png  <- "Orange and white tabby kitten (no background).png" de Tesseractic
+                             https://commons.wikimedia.org/wiki/File:Orange_and_white_tabby_kitten_(no_background).png
+                             Licencia CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+                             En el juego se dibuja sobre un fondo blanco.
+
+sonidos/gatito/maullido.ogg <- "Maullido de gata hembra joven.ogg" de George Miquilena
+                             https://commons.wikimedia.org/wiki/File:Maullido_de_gata_hembra_joven.ogg
+                             Licencia CC0 (dominio público). Grabación real.
+sonidos/gatito/cat_mewfood.wav, cat_softmew.wav, cat_mewpurr.wav, cat_mewpurr2.wav
+                             <- "Cat Purr & Meow" de Kerzoven (OpenGameArt, 2022)
+                             https://opengameart.org/content/cat-purr-meow
+                             Licencia CC0. Grabados por el autor a sus propios gatos.
