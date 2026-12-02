@@ -4,3 +4,4 @@ __pycache__/
 *.rbxl
 *.rbxlx
 roblox/rojo.exe
+*.rbxl.lock
