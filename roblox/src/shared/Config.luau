@@ -99,6 +99,51 @@ Config.SFX = {
 	mapaManipular = { ids = { "rbxassetid://98916597899484" }, volume = 0.7, rate = { 1.0, 1.1 }, offset = 0.07 },
 }
 
+-- ─────────────────────────────────────────────────────────────
+-- BOB, el ojo (STALKER de la web)
+-- Aparece DETRÁS tuyo. Si no lo mirás se acerca; si lo mirás (S) se queda
+-- quieto; si lo mirás con la linterna prendida se deshace. Si llega, te atrapa.
+-- ─────────────────────────────────────────────────────────────
+Config.BOB = {
+	MIN_STEPS = 100,
+	COOLDOWN = { 20, 45 }, -- segundos entre apariciones (se acorta con la tensión)
+	START_DISTANCE = 6, -- casillas detrás tuyo
+	KILL_DISTANCE = 0.7,
+	SPEED = 0.28, -- casillas por segundo (+0.12 con la tensión al máximo)
+	WIDTH = 1.05, -- en alturas de pared (como la web)
+	FADE_OUT = 0.9,
+	STRIPS = 24, -- tiras en las que se deshace (120 px / 24 = 5 px cada una)
+	-- hoja de cuadros: 39 cuadros de 120x96 en 8 columnas (ojo ya recortado)
+	SHEET = { frames = 39, columns = 8, w = 120, h = 96, frameMs = 100 },
+	IMAGE = "rbxassetid://133104211731528", -- con el borde difuminado
+	SCARE_IMAGE = "rbxassetid://91840268954950", -- sin difuminar (para el susto)
+	SOUNDS = {
+		Suspiro = "rbxassetid://113488664978605",
+		Parpadeo = "rbxassetid://71452345640591",
+		Latido = "rbxassetid://96884172353656",
+		Desaparecer = "rbxassetid://121025073992605",
+		Susto = "rbxassetid://78904103469262",
+		Retumbo = "rbxassetid://104786745056123", -- bucle: 47 + 49,5 Hz a 0,45
+		Chillido = "rbxassetid://134836797904802", -- bucle: 1700 Hz a 0,5 con temblor
+		Respiracion = "rbxassetid://92321976412239", -- bucle: grabado x1,279
+	},
+	SCARE_DURATION = 2.1,
+}
+
+Config.STEPS_TO_MAX_TENSION = 300
+Config.SHOP_CALM_COLUMNS = 40 -- antes de la puerta no aparecen entidades
+
+-- Pantalla de muerte (frases de la web)
+Config.DEATH_LINES = {
+	ojo = { "ずっと後ろにいた", "一度も目を離さなかった" },
+}
+Config.DEATH_SUBLINES = {
+	"誰も探しに来ない。",
+	"廊下はもうあなたを忘れた。",
+	"あなたの居場所はここだ。",
+	"もう出られない。",
+}
+
 -- Linterna (como la web)
 Config.FLASHLIGHT_FOG_BONUS = 8 -- casillas extra de visibilidad
 Config.FLASHLIGHT_RADIUS = 0.42 -- tamaño del haz (proporción de la pantalla)

@@ -40,3 +40,18 @@ como `"rbxassetid://ID"`.
 | mapa/bookFlip3.ogg | 89879341137387 |
 | mapa/cloth2.ogg | 98916597899484 |
 | zumbido de la linterna (grabado del sonido de la web) | 86146442496403 |
+
+## Bob (el ojo)
+
+| Archivo | ID |
+|---|---|
+| bob_ojo.png (39 cuadros del GIF, recortados y con borde difuminado) | 133104211731528 |
+| bob_ojo_susto.png (los mismos cuadros sin difuminar) | 91840268954950 |
+| bob_suspiro.wav (grabado del sonido de la web) | 113488664978605 |
+| bob_parpadeo.wav | 71452345640591 |
+| latido.wav | 96884172353656 |
+| bob_desaparecer.wav | 121025073992605 |
+| bob_susto.wav (grito del susto) | 78904103469262 |
+| bob_retumbo.wav (bucle) | 104786745056123 |
+| bob_chillido.wav (bucle) | 134836797904802 |
+| bob_respiracion.wav (bucle) | 92321976412239 |

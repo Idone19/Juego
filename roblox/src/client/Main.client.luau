@@ -2,6 +2,7 @@
 -- NIGHT RUNNER (Roblox)
 --   Parte 1: el pasillo, caminar (W) y mirar (S / A / D)
 --   Parte 2: la linterna (F), objetos de los huecos (E), inventario (TAB) y mapa (M)
+--   Parte 3: Bob (el ojo que te sigue por detrás), su susto y la pantalla de muerte
 -- Copia cómo se ve la web: pantalla 4:3, paredes bajas y anchas, piso a
 -- cuadros, cielo oscuro, penumbra con viñeta y niebla negra a 16 casillas.
 -- Todo se construye en el cliente (es un juego para una sola persona).
@@ -863,6 +864,435 @@ local function updateLighting()
 end
 
 -- ─────────────────────────────────────────────────────────────
+-- BOB (el ojo; STALKER de la web)
+-- Aparece en el pasillo DETRÁS tuyo, a 6 casillas, flotando a la altura de
+-- los ojos. Te avisa con un suspiro que llega desde atrás.
+--  - Si NO lo mirás, se va acercando de a poco (aunque camines, te sigue).
+--  - Si te das vuelta y lo mirás (S), se queda quieto.
+--  - Si lo mirás con la linterna prendida, se deshace en tiras y desaparece.
+--  - Si llega hasta vos, te atrapa.
+-- Sonido: retumbo grave, chillido que sube al acercarse, parpadeos húmedos y
+-- respiración; todo apagado ("de espaldas") cuando está detrás y nítido
+-- cuando lo mirás. Los sonidos son grabaciones de los sintetizados de la web.
+-- ─────────────────────────────────────────────────────────────
+local BOB = Config.BOB
+local SHEET = BOB.SHEET
+
+local function randomBetween(range): number
+	return range[1] + math.random() * (range[2] - range[1])
+end
+
+local function getTension(): number
+	return math.min(1, state.step / Config.STEPS_TO_MAX_TENSION)
+end
+
+local function calmZone(): boolean
+	-- cerca de la puerta de la tienda no aparecen entidades
+	return state.x > Config.DOOR_COL - Config.SHOP_CALM_COLUMNS
+end
+
+local function bobFrameIndex(speed: number): number
+	return math.floor(now() * 1000 * speed / SHEET.frameMs) % SHEET.frames
+end
+
+local function bobFrameOffset(index: number): Vector2
+	return Vector2.new((index % SHEET.columns) * SHEET.w, math.floor(index / SHEET.columns) * SHEET.h)
+end
+
+-- La imagen: una tarjeta que siempre mira a la cámara, partida en tiras
+-- (así se puede deshacer en tiras como en la web)
+local bobWidth = BOB.WIDTH * Config.WALL_HEIGHT
+local bobHeight = bobWidth * SHEET.h / SHEET.w
+local bobPart = Instance.new("Part")
+bobPart.Name = "Bob"
+bobPart.Anchored = true
+bobPart.CanCollide = false
+bobPart.CanQuery = false
+bobPart.CanTouch = false
+bobPart.CastShadow = false
+bobPart.Transparency = 1
+bobPart.Size = Vector3.new(bobWidth, bobHeight, 0.05)
+local bobGui = Instance.new("SurfaceGui")
+bobGui.Face = Enum.NormalId.Front
+bobGui.LightInfluence = 0
+bobGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+bobGui.CanvasSize = Vector2.new(SHEET.w * 4, SHEET.h * 4)
+bobGui.Parent = bobPart
+local bobStrips = {}
+local stripW = SHEET.w / BOB.STRIPS
+for i = 0, BOB.STRIPS - 1 do
+	local img = Instance.new("ImageLabel")
+	img.BackgroundTransparency = 1
+	img.BorderSizePixel = 0
+	img.Image = BOB.IMAGE
+	img.ImageRectSize = Vector2.new(stripW, SHEET.h)
+	img.Size = UDim2.fromScale(1 / BOB.STRIPS, 1)
+	img.Position = UDim2.fromScale(i / BOB.STRIPS, 0)
+	img.Parent = bobGui
+	bobStrips[i + 1] = img
+end
+
+-- Advertencia roja en los bordes cuando se acerca y no lo mirás
+local bobVignette = Instance.new("ImageLabel")
+bobVignette.BackgroundTransparency = 1
+bobVignette.Image = Config.IMAGES.Vineta
+bobVignette.ImageColor3 = Color3.fromRGB(40, 0, 0)
+bobVignette.Size = UDim2.fromScale(1, 1)
+bobVignette.ZIndex = 0
+bobVignette.Visible = false
+bobVignette.Parent = view
+
+-- ── Sonido de Bob ──
+-- El filtro "de espaldas" de la web (un pasabajos) se calcula como volumen:
+-- cuánto deja pasar un pasabajos de Q=1 a esa frecuencia.
+local function lowpassGain(freq: number, cutoff: number): number
+	local r = freq / cutoff
+	return 1 / math.sqrt((1 - r * r) ^ 2 + r * r)
+end
+
+local function approach(current: number, target: number, tau: number, dt: number): number
+	return current + (target - current) * (1 - math.exp(-dt / tau))
+end
+
+local bobAudio = nil
+
+local function loopSound(id: string): Sound
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.Looped = true
+	s.Volume = 0
+	s.Parent = camera
+	s:Play()
+	return s
+end
+
+local function destroyBobAudio()
+	if not bobAudio then
+		return
+	end
+	bobAudio.retumbo:Destroy()
+	bobAudio.chillido:Destroy()
+	bobAudio.respiracion:Destroy()
+	bobAudio = nil
+end
+
+local function startBobAudio()
+	destroyBobAudio()
+	playSound(BOB.SOUNDS.Suspiro, 1, 1)
+	bobAudio = {
+		started = now(),
+		stopping = false,
+		stopAt = 0,
+		master = 0,
+		cutoff = 900,
+		drone = 0,
+		whineFreq = 1700,
+		whine = 0,
+		breath = 0,
+		-- objetivos (setTargetAtTime de la web)
+		cutoffT = 900,
+		droneT = 0,
+		whineFreqT = 1700,
+		whineT = 0,
+		breathT = 0,
+		retumbo = loopSound(BOB.SOUNDS.Retumbo),
+		chillido = loopSound(BOB.SOUNDS.Chillido),
+		respiracion = loopSound(BOB.SOUNDS.Respiracion),
+		nextBlink = now() + 2.5,
+	}
+end
+
+local function stopBobAudio()
+	if bobAudio and not bobAudio.stopping then
+		bobAudio.stopping = true
+		bobAudio.stopAt = now()
+	end
+end
+
+-- Cada cuadro: lleva los valores hacia su objetivo y los aplica a los sonidos
+local function applyBobAudio(dt: number)
+	local a = bobAudio
+	if not a then
+		return
+	end
+	local masterTarget = if a.stopping then 0 elseif now() >= a.started + 1.2 then 0.55 else 0
+	a.master = approach(a.master, masterTarget, if a.stopping then 0.15 else 0.8, dt)
+	a.cutoff = approach(a.cutoff, a.cutoffT, 0.1, dt)
+	a.drone = approach(a.drone, a.droneT, 0.2, dt)
+	a.whineFreq = approach(a.whineFreq, a.whineFreqT, 0.3, dt)
+	a.whine = approach(a.whine, a.whineT, 0.2, dt)
+	a.breath = approach(a.breath, a.breathT, 0.3, dt)
+	a.retumbo.Volume = a.master * a.drone / 0.45 * lowpassGain(48, a.cutoff)
+	a.chillido.Volume = a.master * a.whine / 0.5 * lowpassGain(a.whineFreq, a.cutoff)
+	a.chillido.PlaybackSpeed = a.whineFreq / 1700
+	a.respiracion.Volume = a.master * a.breath / 1.279 * lowpassGain(800, a.cutoff)
+	if a.stopping and now() > a.stopAt + 1 then
+		destroyBobAudio()
+	end
+end
+
+local bob = nil
+local nextBobAt = now() + randomBetween(BOB.COOLDOWN)
+
+local function updateBobAudio(s)
+	local a = bobAudio
+	if not a or a.stopping then
+		return
+	end
+	local c = if s.fading then 0 else s.closeness
+	a.cutoffT = if s.watched then 7000 else 700 + c * 900
+	a.droneT = 0.25 + c * 0.55
+	a.whineFreqT = 1700 + c * 1700
+	a.whineT = if s.watched then 0.015 else 0.02 + 0.07 * c * c
+	a.breathT = if c > 0.5 then (c - 0.5) * 0.9 else 0
+	local t = now()
+	-- parpadeos húmedos, más seguidos cuanto más cerca
+	if t >= a.nextBlink then
+		playSound(BOB.SOUNDS.Parpadeo, a.master * (0.5 + c * 0.6) * lowpassGain(600, a.cutoff), 1)
+		a.nextBlink = t + (3.5 - c * 2.7) * (0.7 + math.random() * 0.6)
+	end
+	-- latidos cuando ya está muy cerca y no lo mirás
+	if not s.watched and c > 0.55 then
+		if t - s.lastBeat > 1.1 - c * 0.6 then
+			s.lastBeat = t
+			playSound(BOB.SOUNDS.Latido, 0.3 + c * 0.6, 1)
+		end
+	end
+end
+
+local function isWatchingBob(): boolean
+	-- mirando hacia atrás (S) y con el giro casi terminado
+	return math.abs(state.lookOffset - math.pi) < 0.35
+end
+
+local function spawnBob(): boolean
+	if state.x - BOB.START_DISTANCE < 1.5 then
+		return false -- no hay pasillo atrás
+	end
+	bob = { dist = BOB.START_DISTANCE, alpha = 1, fading = false, closeness = 0, watched = false, lastBeat = 0 }
+	startBobAudio()
+	return true
+end
+
+local function removeBob()
+	stopBobAudio()
+	bob = nil
+	nextBobAt = now() + randomBetween(BOB.COOLDOWN) * (1 - getTension() * 0.4)
+end
+
+local killPlayer -- más abajo (pantalla de muerte)
+
+local function updateBob(dt: number)
+	-- Modo de prueba: workspace:SetAttribute("PruebaBob", true) -> aparece ya
+	if workspace:GetAttribute("PruebaBob") then
+		workspace:SetAttribute("PruebaBob", nil)
+		if not bob then
+			spawnBob()
+		end
+	end
+	local t = now()
+	if not bob then
+		if state.step >= BOB.MIN_STEPS and t >= nextBobAt and not calmZone() then
+			if not spawnBob() then
+				nextBobAt = t + 2
+			end
+		end
+		return
+	end
+	local s = bob
+	if s.fading then
+		s.alpha -= dt / BOB.FADE_OUT
+		if s.alpha <= 0 then
+			removeBob()
+			return
+		end
+		updateBobAudio(s)
+		return
+	end
+	s.watched = isWatchingBob()
+	local lit = flashlight.on and flashlight.intensity > 0.5
+	if s.watched and lit then
+		s.fading = true
+		playSound(BOB.SOUNDS.Desaparecer, 1, 1)
+		return
+	end
+	if not s.watched then
+		s.dist -= (BOB.SPEED + getTension() * 0.12) * dt
+	end
+	s.closeness = math.clamp(1 - (s.dist - BOB.KILL_DISTANCE) / (BOB.START_DISTANCE - BOB.KILL_DISTANCE), 0, 1)
+	if s.dist <= BOB.KILL_DISTANCE then
+		killPlayer("ojo")
+		return
+	end
+	updateBobAudio(s)
+end
+
+local function updateBobVisual()
+	local s = bob
+	if not s then
+		bobPart.Parent = nil
+		bobVignette.Visible = false
+		return
+	end
+	local camPos = camera.CFrame.Position
+	local pos = Vector3.new((state.x - s.dist) * C, Config.EYE_HEIGHT + state.bob, state.y * C)
+	bobPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+	bobPart.Parent = workspace
+	-- brilla un poco en la oscuridad: la niebla lo oscurece menos que al resto
+	local fogCells = Lighting.FogEnd / C
+	local darkness = math.min(0.85, (s.dist / fogCells) * 0.6)
+	local shade = Color3.new(1 - darkness, 1 - darkness, 1 - darkness)
+	local base = bobFrameOffset(bobFrameIndex(1))
+	for i, img in bobStrips do
+		img.ImageRectOffset = base + Vector2.new((i - 1) * stripW, 0)
+		img.ImageColor3 = shade
+		img.Visible = not s.fading or math.random() <= s.alpha -- se deshace en tiras
+	end
+	-- viñeta roja que late cuando se acerca y no lo mirás
+	if s.fading or s.watched or s.closeness < 0.35 then
+		bobVignette.Visible = false
+	else
+		local d = (s.closeness - 0.35) / 0.65
+		local beat = 0.6 + 0.4 * math.sin(now() * 1000 / 140)
+		bobVignette.Visible = true
+		bobVignette.ImageTransparency = 1 - 0.6 * d * beat
+	end
+end
+
+-- ─────────────────────────────────────────────────────────────
+-- MUERTE: el susto de la entidad y la pantalla final (W para volver)
+-- ─────────────────────────────────────────────────────────────
+local deathGui = screenGui("Muerte", 20)
+deathGui.Enabled = false
+local deathView = frame(deathGui, BLACK, 0)
+deathView.ClipsDescendants = true
+local scareImg = Instance.new("ImageLabel")
+scareImg.BackgroundTransparency = 1
+scareImg.Image = BOB.SCARE_IMAGE
+scareImg.ImageRectSize = Vector2.new(SHEET.w, SHEET.h)
+scareImg.AnchorPoint = Vector2.new(0.5, 0.5)
+scareImg.Parent = deathView
+local scareBlack = frame(deathView, BLACK, 1)
+scareBlack.Size = UDim2.fromScale(1, 1)
+scareBlack.ZIndex = 2
+local staticLines = {}
+for i = 1, 10 do
+	local l = frame(deathView, Color3.new(1, 1, 1), 1)
+	l.Size = UDim2.new(1, 0, 0, 1)
+	l.ZIndex = 3
+	staticLines[i] = l
+end
+local function deathLabel(size: number, color: Color3, bold: boolean): TextLabel
+	local l = label(deathView, "", size)
+	l.TextColor3 = color
+	l.TextStrokeTransparency = 1
+	l.AnchorPoint = Vector2.new(0.5, 0.8) -- el renglón queda apoyado como fillText
+	l.ZIndex = 4
+	if bold then
+		l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+	end
+	return l
+end
+local deathTitle = deathLabel(36, Color3.fromRGB(170, 12, 12), true)
+local deathSub = deathLabel(18, Color3.fromRGB(225, 215, 200), false)
+local deathSteps = deathLabel(15, Color3.fromRGB(160, 150, 140), false)
+local deathRetry = deathLabel(14, Color3.new(1, 1, 1), false)
+deathRetry.Text = "W  でもう一度廊下へ"
+
+local gameOver = nil -- { at, steps, title, sub }
+
+function killPlayer(typeId: string)
+	local lines = Config.DEATH_LINES[typeId] or { "廊下に見つかった" }
+	gameOver = {
+		at = now(),
+		steps = state.step,
+		title = lines[math.random(1, #lines)],
+		sub = Config.DEATH_SUBLINES[math.random(1, #Config.DEATH_SUBLINES)],
+	}
+	stopBobAudio()
+	bob = nil
+	hum:Stop()
+	table.clear(heldLookKeys)
+	playSound(BOB.SOUNDS.Susto, 1, 1)
+end
+
+local function canRestart(): boolean
+	return gameOver ~= nil and now() - gameOver.at > BOB.SCARE_DURATION + 1.2
+end
+
+local function updateGameOver()
+	deathGui.Enabled = gameOver ~= nil
+	hud.Enabled = gameOver == nil
+	darkGui.Enabled = gameOver == nil
+	if not gameOver then
+		return
+	end
+	deathView.Position = view.Position
+	deathView.Size = view.Size
+	local t = now() - gameOver.at
+	local inScare = t < BOB.SCARE_DURATION
+	deathTitle.Visible = not inScare
+	deathSub.Visible = not inScare
+	deathSteps.Visible = not inScare
+	deathRetry.Visible = false
+	if inScare then
+		local k = t - 0.3
+		local showing = k >= 0 -- los primeros 0,3 s: negro
+		scareImg.Visible = showing
+		scareBlack.Visible = showing
+		for _, l in staticLines do
+			l.Visible = showing
+		end
+		if not showing then
+			return
+		end
+		-- el ojo pegado a la pantalla, parpadeando el triple de rápido,
+		-- metiéndose en la pupila
+		local scale = 1.3 + k * k * 1.6
+		local h = viewH * scale
+		local w = h * SHEET.w / SHEET.h
+		local shake = 16 * math.max(0.2, 1 - k) * (viewH / 450)
+		scareImg.Size = UDim2.fromOffset(w, h)
+		scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * shake, viewH / 2 + (math.random() - 0.5) * shake)
+		scareImg.ImageRectOffset = bobFrameOffset(bobFrameIndex(3))
+		-- venas rojas que laten
+		scareImg.ImageColor3 = if math.random() < 0.45 then Color3.fromRGB(255, 70, 70) else Color3.new(1, 1, 1)
+		-- al final se apaga en negro
+		scareBlack.BackgroundTransparency = if k > 1.2 then 1 - math.min(1, (k - 1.2) / 0.5) else 1
+		for _, l in staticLines do
+			l.Position = UDim2.fromOffset(0, math.random() * viewH)
+			l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 3)
+			l.BackgroundTransparency = 1 - math.random() * 0.12
+		end
+		return
+	end
+	scareImg.Visible = false
+	scareBlack.Visible = false
+	for _, l in staticLines do
+		l.Visible = false
+	end
+	-- pantalla final: frase según quién te atrapó
+	local finish = t - BOB.SCARE_DURATION
+	local fade = math.min(1, finish / 1.6)
+	local flicker = if math.random() < 0.06 then 0.4 else 1 -- parpadea como una lámpara mala
+	deathTitle.Text = gameOver.title
+	deathTitle.TextSize = math.round(math.min(viewW, viewH) * 0.075)
+	deathTitle.TextTransparency = 1 - fade * flicker
+	deathTitle.Position = UDim2.fromOffset(viewW / 2, viewH / 2 - 14)
+	deathSub.Text = gameOver.sub
+	deathSub.TextTransparency = 1 - 0.75 * fade
+	deathSub.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 26)
+	deathSteps.Text = string.format("%d 歩", gameOver.steps)
+	deathSteps.TextTransparency = 1 - 0.6 * fade
+	deathSteps.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 54)
+	if finish > 1.2 then
+		deathRetry.Visible = true
+		deathRetry.TextTransparency = 1 - (0.35 + 0.25 * math.sin(t * 3))
+		deathRetry.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 96)
+	end
+end
+
+-- ─────────────────────────────────────────────────────────────
 -- MOVIMIENTO Y CÁMARA
 -- ─────────────────────────────────────────────────────────────
 local function startStep()
@@ -950,12 +1380,50 @@ local function updateHud()
 	flushPrompts(viewH)
 end
 
+-- ── Volver a empezar (la web recarga la página: todo de cero) ──
+local lastColumn = 1
+local function resetGame()
+	gameOver = nil
+	state.x = 1.5
+	state.lookOffset = 0
+	state.lookTarget = 0
+	state.step = 0
+	state.move = nil
+	state.bob = 0
+	table.clear(inventory)
+	for _, it in items do
+		it.part:Destroy()
+	end
+	table.clear(items)
+	table.clear(spawnedOnce)
+	flashlight.on = false
+	flashlight.intensity = 1
+	flashlight.flickerUntil = 0
+	hum:Stop()
+	mapVisible = false
+	inventoryUi.visible = true
+	inventoryUi.progress = 1
+	toast = nil
+	destroyBobAudio()
+	bob = nil
+	nextBobAt = now() + randomBetween(BOB.COOLDOWN)
+	updateWorld()
+	updateItemSpawns()
+	lastColumn = math.floor(state.x)
+end
+
 -- ── Teclado ──
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then
 		return
 	end
 	local key = input.KeyCode
+	if gameOver then
+		if key == Enum.KeyCode.W and canRestart() then
+			resetGame()
+		end
+		return
+	end
 	if key == Enum.KeyCode.W then
 		startStep()
 	elseif key == Enum.KeyCode.E then
@@ -981,8 +1449,15 @@ end)
 -- ── Bucle principal ──
 updateWorld()
 updateItemSpawns()
-local lastColumn = math.floor(state.x)
+lastColumn = math.floor(state.x)
 RunService.RenderStepped:Connect(function(dt)
+	applyBobAudio(dt)
+	if gameOver then
+		layoutScreen()
+		updateBobVisual()
+		updateGameOver()
+		return
+	end
 	-- Modo de prueba: workspace:SetAttribute("PruebaIr", 40) -> salta a la columna 40
 	local go = workspace:GetAttribute("PruebaIr")
 	if typeof(go) == "number" then
@@ -1002,9 +1477,15 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 	layoutScreen()
 	updateCamera()
+	updateBob(dt)
+	if gameOver then
+		return -- te atrapó este mismo cuadro
+	end
 	updateItemVisuals()
+	updateBobVisual()
 	updateLighting()
 	updateHud()
 	updateInventory(dt)
 	updateMinimap()
+	updateGameOver()
 end)
