@@ -1160,6 +1160,404 @@ local function updateBobVisual()
 end
 
 -- ─────────────────────────────────────────────────────────────
+-- ENTIDADES DE LOS HUECOS (la Muñeca; después Boba)
+-- De vez en cuando aparece una entidad en un hueco unos pasos adelante.
+--  - Mirarla sin luz por mucho tiempo, o quedarse quieto al lado de su hueco,
+--    hace que te atrape.
+--  - Para evitarla: volver la vista al pasillo y seguir caminando.
+--  - Con la linterna prendida, mirarla la deshace en tiras.
+-- Cada tipo tiene su imagen, su sonido de tensión y su susto. Los sonidos
+-- salen del hueco (izquierda o derecha) como en la web.
+-- ─────────────────────────────────────────────────────────────
+local ENT = Config.ENTITY
+local entity = nil
+local nextEntityAt = now() + randomBetween(ENT.COOLDOWN)
+
+-- La tarjeta de la imagen, partida en tiras (para el "glitch" y el deshacerse)
+local entPart = Instance.new("Part")
+entPart.Name = "Entidad"
+entPart.Anchored = true
+entPart.CanCollide = false
+entPart.CanQuery = false
+entPart.CanTouch = false
+entPart.CastShadow = false
+entPart.Transparency = 1
+local entGui = Instance.new("SurfaceGui")
+entGui.Face = Enum.NormalId.Front
+entGui.LightInfluence = 0
+entGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+entGui.CanvasSize = Vector2.new(ENT.SPRITE_SIZE, ENT.SPRITE_SIZE)
+entGui.Parent = entPart
+local entStrips = {}
+local entStripPx = ENT.SPRITE_SIZE / ENT.STRIPS
+for i = 0, ENT.STRIPS - 1 do
+	local img = Instance.new("ImageLabel")
+	img.BackgroundTransparency = 1
+	img.BorderSizePixel = 0
+	img.ImageRectSize = Vector2.new(entStripPx, ENT.SPRITE_SIZE)
+	img.Size = UDim2.fromScale(1 / ENT.STRIPS, 1)
+	img.Position = UDim2.fromScale(i / ENT.STRIPS, 0)
+	img.Parent = entGui
+	entStrips[i + 1] = img
+end
+-- De dónde salen sus sonidos (un punto en el hueco)
+local entSoundPart = Instance.new("Part")
+entSoundPart.Name = "SonidoEntidad"
+entSoundPart.Anchored = true
+entSoundPart.CanCollide = false
+entSoundPart.CanQuery = false
+entSoundPart.CanTouch = false
+entSoundPart.Transparency = 1
+entSoundPart.Size = Vector3.new(0.2, 0.2, 0.2)
+entSoundPart.Parent = workspace
+
+-- Viñeta roja y estática cuando hay peligro
+local entVignette = Instance.new("ImageLabel")
+entVignette.BackgroundTransparency = 1
+entVignette.Image = Config.IMAGES.Vineta
+entVignette.ImageColor3 = Color3.fromRGB(120, 0, 0)
+entVignette.Size = UDim2.fromScale(1, 1)
+entVignette.ZIndex = 0
+entVignette.Visible = false
+entVignette.Parent = view
+local entStatic = {}
+for i = 1, 14 do
+	local l = frame(view, Color3.new(1, 1, 1), 1)
+	l.Size = UDim2.new(1, 0, 0, 1)
+	l.ZIndex = 0
+	l.Visible = false
+	entStatic[i] = l
+end
+
+local function entityLook(e)
+	return e.def.looks[e.def.look]
+end
+
+-- ── Sonido de la entidad ──
+-- Todo sale de entSoundPart; con un alcance enorme no baja con la distancia,
+-- solo se ubica a izquierda o derecha (como el panner de la web).
+local entAudio = nil
+
+local function entSound(id: string, looped: boolean): Sound
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.Looped = looped
+	s.Volume = 0
+	s.RollOffMode = Enum.RollOffMode.Inverse
+	s.RollOffMinDistance = 10000
+	s.RollOffMaxDistance = 10001
+	s.Parent = entSoundPart
+	return s
+end
+
+local function entOneShot(id: string, volume: number, speed: number)
+	local s = entSound(id, false)
+	s.Volume = volume
+	s.PlaybackSpeed = speed
+	s:Play()
+	s.Ended:Once(function()
+		s:Destroy()
+	end)
+	task.delay(6, function()
+		if s.Parent then
+			s:Destroy()
+		end
+	end)
+end
+
+local function destroyEntityAudio()
+	if not entAudio then
+		return
+	end
+	entAudio.chatter:Destroy()
+	entAudio.ring:Destroy()
+	entAudio = nil
+end
+
+local function startEntityAudio(e)
+	destroyEntityAudio()
+	local snd = e.def.sounds
+	entAudio = {
+		stopping = false,
+		stopAt = 0,
+		master = 0,
+		masterT = 0,
+		chatterVol = 0,
+		chatterT = 0,
+		chatterRate = 18,
+		chatterRateT = 18,
+		ringVol = 0,
+		ringT = 0,
+		noteIndex = 0,
+		nextNote = 0,
+		nextGiggle = now() + 1.5 + math.random() * 2.5,
+		chatter = entSound(snd.Castaneteo, true),
+		ring = entSound(snd.Pitido, true),
+	}
+	entAudio.chatter:Play()
+	entAudio.ring:Play()
+end
+
+local function stopEntityAudio()
+	if entAudio and not entAudio.stopping then
+		entAudio.stopping = true
+		entAudio.stopAt = now()
+	end
+end
+
+local function midiToFreq(m: number): number
+	return 440 * 2 ^ ((m - 69) / 12)
+end
+
+-- updateEntityAudio + presenceMuneca.update de la web
+local function updateEntityAudio(e)
+	local a = entAudio
+	if not a or a.stopping then
+		return
+	end
+	local near = math.max(0, 1 - math.abs(e.cellX + 0.5 - state.x) / 7)
+	a.masterT = 0.34 * near * near * math.max(0, e.alpha)
+	local d = e.danger
+	local t = now()
+	-- caja de música: cada vez más lenta y desafinada con el peligro
+	if t >= a.nextNote then
+		local melody = e.def.melody
+		local midi = melody[a.noteIndex % #melody + 1]
+		local detune = (math.random() - 0.5) * (0.4 + d * 1.6)
+		local freq = midiToFreq(midi + detune) * (1 - d * 0.08)
+		entOneShot(e.def.sounds.Nota, a.master * 0.5, freq / 440)
+		a.noteIndex += 1
+		a.nextNote = t + (0.34 + d * 0.42) * (0.9 + math.random() * 0.3)
+	end
+	-- risitas al azar, más seguidas y más agudas con el peligro
+	if t >= a.nextGiggle then
+		local list = e.def.sounds.Risitas
+		entOneShot(list[math.random(1, #list)], a.master * 0.9 * (0.16 + d * 0.2) / 0.5, 1 + d * 0.25)
+		a.nextGiggle = t + (2.2 + math.random() * 4) * (1 - d * 0.7)
+	end
+	a.chatterT = if d > 0.25 then 0.25 * d else 0
+	a.chatterRateT = 18 + d * 14
+	a.ringT = 0.03 * d * d
+	-- latidos (comunes a todas): se aceleran con el peligro
+	if d > 0.12 and t - e.lastBeat > 1.0 - d * 0.6 then
+		e.lastBeat = t
+		playSound(BOB.SOUNDS.Latido, 0.4 + d * 0.6, 1)
+	end
+end
+
+local function applyEntityAudio(dt: number)
+	local a = entAudio
+	if not a then
+		return
+	end
+	local target = if a.stopping then 0 else a.masterT
+	a.master = approach(a.master, target, if a.stopping then 0.12 else 0.1, dt)
+	a.chatterVol = approach(a.chatterVol, a.chatterT, 0.08, dt)
+	a.chatterRate = approach(a.chatterRate, a.chatterRateT, 0.2, dt)
+	a.ringVol = approach(a.ringVol, a.ringT, 0.1, dt)
+	a.chatter.Volume = a.master * a.chatterVol
+	a.chatter.PlaybackSpeed = a.chatterRate / 18
+	a.ring.Volume = a.master * a.ringVol / 0.45
+	if a.stopping and now() > a.stopAt + 0.8 then
+		destroyEntityAudio()
+	end
+end
+
+local function entitySideAngle(e): number
+	return if e.row < CY then LOOK_KEYS[Enum.KeyCode.A].angle else LOOK_KEYS[Enum.KeyCode.D].angle
+end
+
+local function spawnEntity(forcedType: string?): boolean
+	local px = math.floor(state.x)
+	local candidates = {}
+	for cx = px + 2, px + 7 do
+		if Corridor.isNicheColumn(cx) then
+			local taken = false
+			for _, it in items do
+				if not it.picked and it.cellX == cx then
+					taken = true
+				end
+			end
+			if not taken then
+				for _, row in { CY - 1, CY + 1 } do
+					if Corridor.tileAt(cx, row) ~= "#" then
+						table.insert(candidates, { cx = cx, row = row })
+					end
+				end
+			end
+		end
+	end
+	if #candidates == 0 then
+		return false
+	end
+	local spot = candidates[math.random(1, #candidates)]
+	local typeId = forcedType or Config.ENTITY_POOL[math.random(1, #Config.ENTITY_POOL)]
+	local def = Config.ENTITY_TYPES[typeId]
+	entity = {
+		typeId = typeId,
+		def = def,
+		cellX = spot.cx,
+		row = spot.row,
+		alpha = 1, -- solo baja al deshacerse (cuántas tiras quedan), nunca su opacidad
+		fading = false,
+		gaze = 0,
+		linger = 0,
+		danger = 0,
+		lastBeat = 0,
+	}
+	local look = entityLook(entity)
+	for _, img in entStrips do
+		img.Image = look.image
+	end
+	local h = def.height * Config.WALL_HEIGHT
+	entPart.Size = Vector3.new(h, h, 0.05) -- las imágenes son cuadradas
+	entSoundPart.Position = Vector3.new((spot.cx + 0.5) * C, Config.EYE_HEIGHT, (spot.row + 0.5) * C)
+	-- modo de prueba: dónde apareció (columna y lado)
+	workspace:SetAttribute("PruebaEntidadEn", string.format("%d %s", spot.cx, if spot.row < CY then "A" else "D"))
+	startEntityAudio(entity)
+	playSfx("entidadCrujido")
+	return true
+end
+
+local function removeEntity()
+	stopEntityAudio()
+	entity = nil
+	nextEntityAt = now() + randomBetween(ENT.COOLDOWN) * (1 - getTension() * 0.5)
+end
+
+local function updateEntities(dt: number)
+	-- Modo de prueba: workspace:SetAttribute("PruebaEntidad", "muneca") -> aparece ya
+	-- workspace:SetAttribute("PruebaMuneca", "clara") -> cambia la foto de la Muñeca
+	local munecaLook = workspace:GetAttribute("PruebaMuneca")
+	if typeof(munecaLook) == "string" then
+		workspace:SetAttribute("PruebaMuneca", nil)
+		local def = Config.ENTITY_TYPES.muneca
+		if def.looks[munecaLook] then
+			def.look = munecaLook
+		end
+	end
+	local forced = workspace:GetAttribute("PruebaEntidad")
+	if typeof(forced) == "string" then
+		workspace:SetAttribute("PruebaEntidad", nil)
+		if Config.ENTITY_TYPES[forced] then
+			if entity then
+				destroyEntityAudio()
+				entity = nil
+			end
+			spawnEntity(forced)
+		end
+	end
+	local t = now()
+	if not entity then
+		if state.step >= ENT.MIN_STEPS and t >= nextEntityAt and not state.move and not calmZone() then
+			if not spawnEntity() then
+				nextEntityAt = t + 1.5 -- no había hueco libre: probar en un rato
+			end
+		end
+		return
+	end
+	local e = entity
+	local px = math.floor(state.x)
+	if px > e.cellX + 2 then
+		removeEntity() -- quedó atrás
+		return
+	end
+	if e.fading then
+		e.alpha -= dt / ENT.FADE_OUT
+		e.danger = math.max(0, e.danger - dt * 2)
+		if e.alpha <= 0 then
+			removeEntity()
+			return
+		end
+		updateEntityAudio(e)
+		return
+	end
+	local adjacent = px == e.cellX and not state.move
+	local side = entitySideAngle(e)
+	local looking = adjacent and state.lookTarget == side and math.abs(state.lookOffset - side) < 0.35
+	local lit = flashlight.on and flashlight.intensity > 0.5
+	if looking and lit then
+		-- la luz la deshace
+		e.fading = true
+		e.gaze = 0
+		e.linger = 0
+		playSound(BOB.SOUNDS.Desaparecer, 1, 1)
+		return
+	end
+	e.gaze = if looking then e.gaze + dt else math.max(0, e.gaze - dt * 1.5)
+	e.linger = if adjacent then e.linger + dt else math.max(0, e.linger - dt * 2)
+	local tension = getTension()
+	local gazeLimit = ENT.GAZE_LIMIT - tension * 0.4
+	local lingerLimit = ENT.LINGER_LIMIT - tension * 1.0
+	e.danger = math.min(1, math.max(e.gaze / gazeLimit, e.linger / lingerLimit))
+	if e.gaze >= gazeLimit or e.linger >= lingerLimit then
+		killPlayer(e.typeId)
+		return
+	end
+	updateEntityAudio(e)
+end
+
+local function updateEntityVisual()
+	local e = entity
+	local d = if e then e.danger else 0
+	-- viñeta roja que late y estática cuando hay peligro
+	if e and d > 0.05 then
+		local beat = 0.6 + 0.4 * math.sin(now() * 1000 / (120 - d * 60))
+		entVignette.Visible = true
+		entVignette.ImageTransparency = 1 - 0.55 * d * beat
+		local lines = math.floor(d * 14)
+		for i, l in entStatic do
+			l.Visible = i <= lines
+			if i <= lines then
+				l.Position = UDim2.fromOffset(0, math.random() * viewH)
+				l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 2)
+				l.BackgroundTransparency = 1 - math.random() * 0.08 * d
+			end
+		end
+	else
+		entVignette.Visible = false
+		for _, l in entStatic do
+			l.Visible = false
+		end
+	end
+	if not e then
+		entPart.Parent = nil
+		return
+	end
+	local camPos = camera.CFrame.Position
+	local h = e.def.height * Config.WALL_HEIGHT
+	local bottom = e.def.elevation * Config.WALL_HEIGHT + state.bob
+	local pos = Vector3.new((e.cellX + 0.5) * C, bottom + h / 2, (e.row + 0.5) * C)
+	entPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+	-- oscurecida por la niebla según qué tan lejos está (hacia donde mirás)
+	local yaw = state.angle + state.lookOffset
+	local rel = Vector2.new(e.cellX + 0.5 - state.x, e.row + 0.5 - state.y)
+	local forward = rel.X * math.cos(yaw) + rel.Y * math.sin(yaw)
+	local darkness = math.max(0, forward) / (Lighting.FogEnd / C)
+	if forward < 0.15 or darkness >= 1 then
+		entPart.Parent = nil
+		return
+	end
+	entPart.Parent = workspace
+	local level = math.round(darkness * 40) / 40
+	local shade = Color3.new(1 - level, 1 - level, 1 - level)
+	-- con peligro la imagen "se rompe" (tiras corridas)
+	local bandShift = if d > 0.2 and math.random() < d * 0.5 then (math.random() - 0.5) * d * 0.25 else 0
+	for i, img in entStrips do
+		local u = (i - 1) / ENT.STRIPS + bandShift
+		if d > 0.4 and math.random() < d * 0.08 then
+			u += (math.random() - 0.5) * 0.2
+		end
+		local visible = u >= 0 and u < 1 and (not e.fading or math.random() <= e.alpha)
+		img.Visible = visible
+		if visible then
+			img.ImageRectOffset = Vector2.new(math.floor(u * ENT.SPRITE_SIZE), 0)
+			img.ImageColor3 = shade
+		end
+	end
+end
+
+-- ─────────────────────────────────────────────────────────────
 -- MUERTE: el susto de la entidad y la pantalla final (W para volver)
 -- ─────────────────────────────────────────────────────────────
 local deathGui = screenGui("Muerte", 20)
@@ -1171,23 +1569,39 @@ scareImg.BackgroundTransparency = 1
 scareImg.Image = BOB.SCARE_IMAGE
 scareImg.ImageRectSize = Vector2.new(SHEET.w, SHEET.h)
 scareImg.AnchorPoint = Vector2.new(0.5, 0.5)
+scareImg.ZIndex = 2
 scareImg.Parent = deathView
+local scareWhite = frame(deathView, Color3.new(1, 1, 1), 0) -- destello y negativo
+scareWhite.Size = UDim2.fromScale(1, 1)
+scareWhite.ZIndex = 1
+scareWhite.Visible = false
 local scareBlack = frame(deathView, BLACK, 1)
 scareBlack.Size = UDim2.fromScale(1, 1)
-scareBlack.ZIndex = 2
+scareBlack.ZIndex = 3
 local staticLines = {}
-for i = 1, 10 do
+for i = 1, 14 do
 	local l = frame(deathView, Color3.new(1, 1, 1), 1)
 	l.Size = UDim2.new(1, 0, 0, 1)
-	l.ZIndex = 3
+	l.ZIndex = 4
 	staticLines[i] = l
+end
+-- drawStatic de la web: "lines" rayas blancas al azar
+local function showStatic(lines: number, maxAlpha: number)
+	for i, l in staticLines do
+		l.Visible = i <= lines
+		if i <= lines then
+			l.Position = UDim2.fromOffset(0, math.random() * viewH)
+			l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 3)
+			l.BackgroundTransparency = 1 - math.random() * maxAlpha
+		end
+	end
 end
 local function deathLabel(size: number, color: Color3, bold: boolean): TextLabel
 	local l = label(deathView, "", size)
 	l.TextColor3 = color
 	l.TextStrokeTransparency = 1
 	l.AnchorPoint = Vector2.new(0.5, 0.8) -- el renglón queda apoyado como fillText
-	l.ZIndex = 4
+	l.ZIndex = 5
 	if bold then
 		l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
 	end
@@ -1199,25 +1613,35 @@ local deathSteps = deathLabel(15, Color3.fromRGB(160, 150, 140), false)
 local deathRetry = deathLabel(14, Color3.new(1, 1, 1), false)
 deathRetry.Text = "W  でもう一度廊下へ"
 
-local gameOver = nil -- { at, steps, title, sub }
+local gameOver = nil -- { at, typeId, duration, look, steps, title, sub }
 
 function killPlayer(typeId: string)
 	local lines = Config.DEATH_LINES[typeId] or { "廊下に見つかった" }
+	local def = Config.ENTITY_TYPES[typeId]
 	gameOver = {
 		at = now(),
+		typeId = typeId,
+		duration = if def then def.scareDuration else BOB.SCARE_DURATION,
+		look = if def then def.looks[def.look] else nil,
 		steps = state.step,
 		title = lines[math.random(1, #lines)],
 		sub = Config.DEATH_SUBLINES[math.random(1, #Config.DEATH_SUBLINES)],
 	}
 	stopBobAudio()
 	bob = nil
+	destroyEntityAudio()
+	entity = nil
 	hum:Stop()
 	table.clear(heldLookKeys)
-	playSound(BOB.SOUNDS.Susto, 1, 1)
+	if def then
+		playSound(def.scareSound, def.scareVolume, 1)
+	else
+		playSound(BOB.SOUNDS.Susto, 1, 1)
+	end
 end
 
 local function canRestart(): boolean
-	return gameOver ~= nil and now() - gameOver.at > BOB.SCARE_DURATION + 1.2
+	return gameOver ~= nil and now() - gameOver.at > gameOver.duration + 1.2
 end
 
 local function updateGameOver()
@@ -1230,20 +1654,48 @@ local function updateGameOver()
 	deathView.Position = view.Position
 	deathView.Size = view.Size
 	local t = now() - gameOver.at
-	local inScare = t < BOB.SCARE_DURATION
+	local inScare = t < gameOver.duration
 	deathTitle.Visible = not inScare
 	deathSub.Visible = not inScare
 	deathSteps.Visible = not inScare
 	deathRetry.Visible = false
+	if inScare and gameOver.look then
+		-- Susto de la Muñeca: destello blanco, la cara se abalanza de golpe y
+		-- queda temblando, con parpadeos en negativo
+		scareBlack.Visible = false
+		if t < 0.07 then
+			scareWhite.Visible = true
+			scareImg.Visible = false
+			showStatic(0, 0)
+			return
+		end
+		local lunge = math.min(1, (t - 0.07) / 0.3)
+		local eased = lunge * lunge
+		local scale = 0.35 + eased * 1.35 + math.max(0, t - 0.37) * 0.15
+		local shake = (6 + 22 * (1 - math.min(1, t / 1.5))) * (viewH / 450)
+		local h = viewH * scale
+		local negative = t > 0.4 and math.random() < 0.25
+		scareWhite.Visible = negative
+		scareImg.Visible = true
+		scareImg.Image = if negative then gameOver.look.negative else gameOver.look.scare
+		scareImg.ImageRectSize = Vector2.zero
+		scareImg.ImageRectOffset = Vector2.zero
+		scareImg.ImageColor3 = Color3.new(1, 1, 1)
+		scareImg.Size = UDim2.fromOffset(h, h)
+		scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * shake, viewH / 2 + (math.random() - 0.5) * shake)
+		showStatic(14, 0.15)
+		return
+	end
+	scareWhite.Visible = false
 	if inScare then
+		scareImg.Image = BOB.SCARE_IMAGE
+		scareImg.ImageRectSize = Vector2.new(SHEET.w, SHEET.h)
 		local k = t - 0.3
 		local showing = k >= 0 -- los primeros 0,3 s: negro
 		scareImg.Visible = showing
 		scareBlack.Visible = showing
-		for _, l in staticLines do
-			l.Visible = showing
-		end
 		if not showing then
+			showStatic(0, 0)
 			return
 		end
 		-- el ojo pegado a la pantalla, parpadeando el triple de rápido,
@@ -1259,11 +1711,7 @@ local function updateGameOver()
 		scareImg.ImageColor3 = if math.random() < 0.45 then Color3.fromRGB(255, 70, 70) else Color3.new(1, 1, 1)
 		-- al final se apaga en negro
 		scareBlack.BackgroundTransparency = if k > 1.2 then 1 - math.min(1, (k - 1.2) / 0.5) else 1
-		for _, l in staticLines do
-			l.Position = UDim2.fromOffset(0, math.random() * viewH)
-			l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 3)
-			l.BackgroundTransparency = 1 - math.random() * 0.12
-		end
+		showStatic(10, 0.12)
 		return
 	end
 	scareImg.Visible = false
@@ -1272,7 +1720,7 @@ local function updateGameOver()
 		l.Visible = false
 	end
 	-- pantalla final: frase según quién te atrapó
-	local finish = t - BOB.SCARE_DURATION
+	local finish = t - gameOver.duration
 	local fade = math.min(1, finish / 1.6)
 	local flicker = if math.random() < 0.06 then 0.4 else 1 -- parpadea como una lámpara mala
 	deathTitle.Text = gameOver.title
@@ -1406,6 +1854,9 @@ local function resetGame()
 	toast = nil
 	destroyBobAudio()
 	bob = nil
+	destroyEntityAudio()
+	entity = nil
+	nextEntityAt = now() + randomBetween(ENT.COOLDOWN)
 	nextBobAt = now() + randomBetween(BOB.COOLDOWN)
 	updateWorld()
 	updateItemSpawns()
@@ -1452,9 +1903,11 @@ updateItemSpawns()
 lastColumn = math.floor(state.x)
 RunService.RenderStepped:Connect(function(dt)
 	applyBobAudio(dt)
+	applyEntityAudio(dt)
 	if gameOver then
 		layoutScreen()
 		updateBobVisual()
+		updateEntityVisual()
 		updateGameOver()
 		return
 	end
@@ -1465,6 +1918,14 @@ RunService.RenderStepped:Connect(function(dt)
 		state.move = nil
 		state.x = math.floor(go) + 0.5
 		state.step = math.floor(go) - 1
+	end
+	-- Modo de prueba: workspace:SetAttribute("PruebaDar", "linterna") -> te da ese objeto
+	local give = workspace:GetAttribute("PruebaDar")
+	if typeof(give) == "string" then
+		workspace:SetAttribute("PruebaDar", nil)
+		if Config.ITEMS[give] and not has(give) then
+			table.insert(inventory, give)
+		end
 	end
 	updateLook(dt)
 	updateMove(dt)
@@ -1478,11 +1939,15 @@ RunService.RenderStepped:Connect(function(dt)
 	layoutScreen()
 	updateCamera()
 	updateBob(dt)
+	if not gameOver then
+		updateEntities(dt)
+	end
 	if gameOver then
 		return -- te atrapó este mismo cuadro
 	end
 	updateItemVisuals()
 	updateBobVisual()
+	updateEntityVisual()
 	updateLighting()
 	updateHud()
 	updateInventory(dt)

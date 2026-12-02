@@ -97,6 +97,15 @@ Config.SFX = {
 	},
 	mapaLevantar = { ids = { "rbxassetid://79510622234900" }, volume = 0.8, rate = { 0.9, 1.0 }, offset = 0.03 },
 	mapaManipular = { ids = { "rbxassetid://98916597899484" }, volume = 0.7, rate = { 1.0, 1.1 }, offset = 0.07 },
+	entidadCrujido = { -- sonidos/entidades/creak1..3.ogg
+		ids = {
+			"rbxassetid://127002215606577",
+			"rbxassetid://102925731707174",
+			"rbxassetid://107250668221046",
+		},
+		volume = 0.35,
+		rate = { 0.55, 0.75 },
+	},
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -130,12 +139,67 @@ Config.BOB = {
 	SCARE_DURATION = 2.1,
 }
 
+-- ─────────────────────────────────────────────────────────────
+-- ENTIDADES DE LOS HUECOS (ENTITY_TYPES de la web)
+-- Aparecen en un hueco unos pasos adelante. Mirarlas sin luz mucho tiempo, o
+-- quedarse quieto al lado de su hueco, hace que te atrapen. Con la linterna,
+-- mirarlas las deshace.
+-- ─────────────────────────────────────────────────────────────
+Config.ENTITY = {
+	MIN_STEPS = 12,
+	COOLDOWN = { 14, 30 },
+	GAZE_LIMIT = 1.3,
+	LINGER_LIMIT = 3.5,
+	FADE_OUT = 0.9,
+	STRIPS = 32,
+	SPRITE_SIZE = 512, -- las imágenes son de 512x512
+}
+
+Config.ENTITY_TYPES = {
+	-- La Muñeca. En Roblox usa la foto de una muñeca antigua (CC0, ver
+	-- roblox/imagenes/LEEME.txt): la cara de la web tiene sangre y Roblox la rechazó.
+	muneca = {
+		height = 0.55, -- en alturas de pared
+		elevation = 0.3,
+		look = "oscura", -- "oscura" o "clara"
+		looks = {
+			oscura = { -- muneca_vidriera_03.jpg
+				image = "rbxassetid://84671131386736",
+				scare = "rbxassetid://74008131035138",
+				negative = "rbxassetid://139522906180734",
+			},
+			clara = { -- muneca_vidriera_01.jpg
+				image = "rbxassetid://126597039768650",
+				scare = "rbxassetid://82982996795515",
+				negative = "rbxassetid://108406662941819",
+			},
+		},
+		scareSound = "rbxassetid://83971613184772", -- sonidos/sustos/muneca.mp3
+		scareVolume = 1.0,
+		scareDuration = 2.2,
+		sounds = {
+			Nota = "rbxassetid://97346573740127", -- caja de música: La 440 Hz
+			Risitas = {
+				"rbxassetid://90690576231743",
+				"rbxassetid://116774654910590",
+				"rbxassetid://122720603494775",
+			},
+			Castaneteo = "rbxassetid://129959306918427", -- bucle (pulsos a 18 Hz)
+			Pitido = "rbxassetid://119842035921541", -- bucle: 4186 + 4199 Hz a 0,45
+		},
+		-- notas MIDI de la caja de música
+		melody = { 76, 79, 81, 79, 76, 72, 74, 76, 74, 71, 67, 69, 71, 72, 71, 69 },
+	},
+}
+Config.ENTITY_POOL = { "muneca" } -- Boba se suma cuando esté lista
+
 Config.STEPS_TO_MAX_TENSION = 300
 Config.SHOP_CALM_COLUMNS = 40 -- antes de la puerta no aparecen entidades
 
 -- Pantalla de muerte (frases de la web)
 Config.DEATH_LINES = {
-	ojo = { "ずっと後ろにいた", "一度も目を離さなかった" },
+	muneca = { "ずっといっしょにあそぼう", "もうわたしのにんぎょう" },
+	ojo ={ "ずっと後ろにいた", "一度も目を離さなかった" },
 }
 Config.DEATH_SUBLINES = {
 	"誰も探しに来ない。",

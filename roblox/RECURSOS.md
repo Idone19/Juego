@@ -55,3 +55,26 @@ como `"rbxassetid://ID"`.
 | bob_retumbo.wav (bucle) | 104786745056123 |
 | bob_chillido.wav (bucle) | 134836797904802 |
 | bob_respiracion.wav (bucle) | 92321976412239 |
+
+## La Muñeca
+
+La cara de la web (imagenes/Entidad1.png) tiene sangre y Roblox la rechazó
+(advertencia en la cuenta). En Roblox se usan fotos de una muñeca antigua con
+licencia CC0 (ver `imagenes/LEEME.txt`). No usar los IDs viejos de "muneca",
+"muneca_susto" y "muneca_negativo" (100526722050001, 105200685439294,
+135248081130001): tienen la cara con sangre.
+
+| Archivo | ID |
+|---|---|
+| munecaR03.png (muñeca oscura, difuminada) | 84671131386736 |
+| munecaR03_susto.png | 74008131035138 |
+| munecaR03_negativo.png | 139522906180734 |
+| munecaR01.png (muñeca clara, difuminada) | 126597039768650 |
+| munecaR01_susto.png | 82982996795515 |
+| munecaR01_negativo.png | 108406662941819 |
+| muneca_grito.mp3 (sonidos/sustos/muneca.mp3) | 83971613184772 |
+| creak1.ogg / creak2.ogg / creak3.ogg | 127002215606577, 102925731707174, 107250668221046 |
+| muneca_nota.wav (caja de música) | 97346573740127 |
+| muneca_risita1..3.wav | 90690576231743, 116774654910590, 122720603494775 |
+| muneca_castaneteo.wav (bucle) | 129959306918427 |
+| muneca_pitido.wav (bucle) | 119842035921541 |

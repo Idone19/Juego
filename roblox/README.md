@@ -6,7 +6,7 @@ quedó guardada en GitHub con la etiqueta `version-web`.
 El código está en Luau dentro de `src/` y se pasa a Roblox Studio con
 **Rojo** (gratis), así todo queda guardado en GitHub y no solo dentro de Studio.
 
-## Qué hay por ahora (partes 1, 2 y 3)
+## Qué hay por ahora (partes 1 a 4)
 
 - El pasillo infinito con los huecos, generado igual que en la web
   (cambia en cada partida). Las casillas son cuadradas: las imágenes de las
@@ -18,12 +18,21 @@ El código está en Luau dentro de `src/` y se pasa a Roblox Studio con
 - **Bob** (desde el paso 100): aparece detrás tuyo. Si no lo mirás se acerca;
   mirarlo con **S** lo frena y con la linterna prendida lo deshace. Si llega,
   te atrapa: susto, pantalla final y **W** para volver a empezar.
+- **La Muñeca** (desde el paso 12): aparece en un hueco adelante. Mirarla sin
+  luz o quedarte quieto al lado de su hueco hace que te atrape; con la linterna
+  se deshace. En Roblox es la foto de una muñeca antigua (la cara de la web
+  tiene sangre y Roblox no la permite). Hay dos fotos: `look` en
+  `Config.ENTITY_TYPES.muneca` elige "oscura" o "clara".
 
 ### Modo de prueba (barra de comandos de Studio, durante Play)
 
 - `workspace:SetAttribute("PruebaIr", 120)` → salta a la columna 120.
 - `workspace:SetAttribute("PruebaMirar", math.pi)` → mira hacia atrás (0 = adelante).
 - `workspace:SetAttribute("PruebaBob", true)` → Bob aparece ya.
+- `workspace:SetAttribute("PruebaDar", "linterna")` → te da la linterna (o "mapa").
+- `workspace:SetAttribute("PruebaEntidad", "muneca")` → la Muñeca aparece ya;
+  `workspace:GetAttribute("PruebaEntidadEn")` dice en qué columna y lado.
+- `workspace:SetAttribute("PruebaMuneca", "clara")` → cambia la foto de la Muñeca.
 
 ## Cómo probarlo
 
@@ -63,7 +72,7 @@ subidas por mes según la cuenta.
 
 ## Lo que falta (próximas partes)
 
-1. Entidades, una por una (la Muñeca, el Observador, Boba, el Corredor,
+1. Entidades, una por una (el Observador, Boba, el Corredor,
    Niño, el Asaltador, alucinaciones, el maniquí del pasillo, el cartel…).
 2. Eventos: temblor, vidrio, gatito, aviso de entidades, ambiente.
 3. La tienda (con el maniquí 3D) y la habitación del personal.
