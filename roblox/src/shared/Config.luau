@@ -296,6 +296,72 @@ Config.CORREDOR = {
 	},
 }
 
+-- ─────────────────────────────────────────────────────────────
+-- EL NIÑO (KID de la web): no mata, solo incomoda. Cruza el pasillo a lo lejos
+-- de un hueco al de enfrente, se detiene a mirarte y sigue.
+-- ─────────────────────────────────────────────────────────────
+Config.NINO = {
+	MIN_STEPS = 40,
+	CHANCE = 0.25, -- cada cruce de huecos a la distancia justa se sortea una vez
+	COOLDOWN = { 45, 90 },
+	DISTANCE = { 4, 7 },
+	SPEED = 0.7, -- casillas por segundo
+	PAUSE = 1.3, -- segundos quieto en el medio
+	HEIGHT = 0.7, -- en alturas de pared
+	SHEET = { frames = 14, columns = 4, w = 220, h = 223, frameMs = 100, stepFrames = { 3, 10 } },
+	IMAGE = "rbxassetid://87042470822423", -- mira a la izquierda (como el GIF)
+	IMAGE_MIRROR = "rbxassetid://113570164891578", -- espejada: va a la derecha
+	SOUNDS = { -- todo grabado de la web con su eco de pasillo
+		Tarareos = { "rbxassetid://139939499790972", "rbxassetid://75712560492149", "rbxassetid://129887758764277" },
+		Risitas = { "rbxassetid://136259983422017", "rbxassetid://128753747264062", "rbxassetid://80706347879725" },
+		Carcajada = "rbxassetid://79623042086973",
+	},
+}
+
+-- ─────────────────────────────────────────────────────────────
+-- ALUCINACIONES (HALLUCINATIONS de la web): desde el paso 200, una cara al
+-- fondo del pasillo parpadea en la oscuridad y de golpe se te tira encima.
+-- No matan.
+-- ─────────────────────────────────────────────────────────────
+Config.ALUCINACION = {
+	MIN_STEPS = 200,
+	COOLDOWN = { 70, 150 },
+	OMEN = { 2.2, 4.0 }, -- segundos al fondo antes de atacar
+	DISTANCE = 8,
+	SIZE = 0.8, -- alto de la cara al fondo (alturas de pared)
+	ATTACK = 0.62,
+	AFTER = 1.4,
+	IMAGE = "rbxassetid://92931828566636", -- imagenes/alucin1_recorte.png (208x288)
+	ASPECT = 208 / 288,
+	SOUNDS = {
+		Presagio = "rbxassetid://134325162323130", -- zumbido + susurros
+		Ataque = "rbxassetid://127089098938971", -- grito ahogado + golpe + estática
+	},
+}
+
+-- ─────────────────────────────────────────────────────────────
+-- EL ASALTADOR: desde el paso 1250 se asoma de golpe desde un hueco de
+-- adelante. Tenés 5 s para empezar a alumbrarlo y 3 s seguidos para echarlo.
+-- ─────────────────────────────────────────────────────────────
+Config.ASALTADOR = {
+	MIN_STEPS = 1250,
+	COOLDOWN = { 45, 90 },
+	DEADLINE = 5,
+	LIGHT_NEEDED = 3,
+	DISTANCE = { 2, 4 },
+	HEIGHT = 0.8,
+	POP = 0.45,
+	-- 108 cuadros a la mitad (110x83) en 9 columnas
+	SHEET = { frames = 108, columns = 9, w = 110, h = 83, frameMs = 100 },
+	IMAGE = "rbxassetid://82567746262795",
+	SOUNDS = {
+		Pop = "rbxassetid://117878615867519",
+		Espera = "rbxassetid://139316292556756", -- tono que sube + risa ronca (8 s)
+		Grito = "rbxassetid://91690455765136",
+	},
+	SCARE_DURATION = 2.2,
+}
+
 Config.STEPS_TO_MAX_TENSION = 300
 Config.SHOP_CALM_COLUMNS = 40 -- antes de la puerta no aparecen entidades
 
@@ -305,6 +371,7 @@ Config.DEATH_LINES = {
 	sombra = { "見てはいけなかった", "今度は彼女があなたを見ている" },
 	ojo = { "ずっと後ろにいた", "一度も目を離さなかった" },
 	corredor = { "隠れる場所はなかった", "息の音が聞こえた" },
+	asaltador = { "照らすべきだった", "光は遅すぎた" },
 }
 Config.DEATH_SUBLINES = {
 	"誰も探しに来ない。",

@@ -108,3 +108,27 @@ licencia CC0 (ver `imagenes/LEEME.txt`). No usar los IDs viejos de "muneca",
 | corredor_pisoton / jadeo / retumbo / pasa | 94935955141683, 132014338322384, 119735411830987, 129864242848864 |
 | corredor_balbuceo1..6 | 129177799678517, 115995894088905, 136133734250440, 121502157601866, 99826089452627, 111350600354793 |
 | corredor_huesos1..3 | 124727795285356, 70706588343460, 101407062170174 |
+
+## El Niño
+
+| Archivo | ID |
+|---|---|
+| nino_cuadros.png (14 cuadros, 4x4) | 87042470822423 |
+| nino_cuadros_espejo.png (los mismos, espejados) | 113570164891578 |
+| nino_tarareo1..3.wav | 139939499790972, 75712560492149, 129887758764277 |
+| nino_risita1..3.wav | 136259983422017, 128753747264062, 80706347879725 |
+| nino_carcajada.wav | 79623042086973 |
+
+## Alucinación
+
+| Archivo | ID |
+|---|---|
+| alucin1.png (imagenes/alucin1_recorte.png) | 92931828566636 |
+| alucin_presagio.wav / alucin_ataque.wav | 134325162323130, 127089098938971 |
+
+## El Asaltador
+
+| Archivo | ID |
+|---|---|
+| asalto_cuadros.png (108 cuadros a la mitad, 9 columnas) | 82567746262795 |
+| asalto_pop.wav / asalto_espera.wav / asalto_grito.wav | 117878615867519, 139316292556756, 91690455765136 |

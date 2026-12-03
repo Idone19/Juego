@@ -2271,6 +2271,643 @@ do
 	end
 end -- esconderse y Corredor
 
+
+-- ─────────────────────────────────────────────────────────────
+-- Una tarjeta con imagen que siempre mira a la cámara (para el Niño, etc.)
+-- ─────────────────────────────────────────────────────────────
+local function billboardCard(name: string, canvas: Vector2)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Transparency = 1
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.LightInfluence = 0
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	gui.CanvasSize = canvas
+	gui.Parent = part
+	local img = Instance.new("ImageLabel")
+	img.BackgroundTransparency = 1
+	img.Size = UDim2.fromScale(1, 1)
+	img.Parent = gui
+	return part, img, gui
+end
+
+local function shadeFor(level: number): Color3
+	local l = math.round(level * 40) / 40
+	return Color3.new(1 - l, 1 - l, 1 - l)
+end
+
+-- ─────────────────────────────────────────────────────────────
+-- EL NIÑO
+-- Muy de vez en cuando, cuando adelante hay dos huecos enfrentados, se lo ve
+-- A LO LEJOS cruzar el pasillo de un hueco al otro. A mitad de camino se
+-- detiene un momento, de frente, y después sigue. Si te acercás demasiado,
+-- termina de cruzar rápido y desaparece. No mata.
+-- ─────────────────────────────────────────────────────────────
+local NINO = Config.NINO
+local kid, nextKidAt, updateKid, updateKidVisual, stopKidAudio, kidRolledColumns
+do
+	kid = nil
+	nextKidAt = now() + randomBetween(NINO.COOLDOWN)
+	kidRolledColumns = {} -- cruces ya sorteados (cada uno se sortea una sola vez)
+	local KS = NINO.SHEET
+	local kidHeight = NINO.HEIGHT * Config.WALL_HEIGHT
+	local kidPart, kidImg = billboardCard("Nino", Vector2.new(KS.w, KS.h))
+	kidPart.Size = Vector3.new(kidHeight * KS.w / KS.h, kidHeight, 0.05)
+	kidImg.ImageRectSize = Vector2.new(KS.w, KS.h)
+	local kidSound = soundPoint("SonidoNino")
+	local kidAudio = nil
+
+	local function kidFrame(): number
+		return math.floor(now() * 1000 / KS.frameMs) % KS.frames
+	end
+
+	local function kidCloseness(): number
+		if not kid then
+			return 0
+		end
+		return math.max(0.15, 1 - math.abs(kid.cellX + 0.5 - state.x) / 14)
+	end
+
+	function stopKidAudio()
+		kidAudio = nil -- los sonidos sueltos terminan solos
+	end
+
+	local function findKidCrossing(): number?
+		local px = math.floor(state.x)
+		for cx = px + NINO.DISTANCE[1], px + NINO.DISTANCE[2] do
+			if
+				Corridor.isNicheColumn(cx)
+				and Corridor.tileAt(cx, CY - 1) ~= "#"
+				and Corridor.tileAt(cx, CY + 1) ~= "#"
+			then
+				return cx
+			end
+		end
+		return nil
+	end
+
+	local function spawnKid(cx: number)
+		local leftToRight = math.random() < 0.5
+		kid = {
+			cellX = cx,
+			y = if leftToRight then CY - 0.5 else CY + 1.5, -- empieza en el centro de un hueco
+			dir = if leftToRight then 1 else -1, -- +1: de izquierda a derecha mirando adelante
+			phase = "cruza", -- cruza -> quieto (en el medio) -> sigue
+			pauseLeft = NINO.PAUSE,
+			hurry = false,
+			lastFrame = -1,
+		}
+		workspace:SetAttribute("PruebaNinoEn", cx) -- modo de prueba
+		kidAudio = { nextHum = now() + 0.3, nextGiggle = now() + 1.4 }
+	end
+
+	local function kidSay(id: string)
+		pointOneShot(kidSound, id, 0.9 * kidCloseness())
+	end
+
+	function updateKid(dt: number)
+		-- Modo de prueba: workspace:SetAttribute("PruebaNino", 40) -> cruza en el primer
+		-- cruce de huecos desde esa columna
+		local forced = workspace:GetAttribute("PruebaNino")
+		if typeof(forced) == "number" then
+			workspace:SetAttribute("PruebaNino", nil)
+			for cx = math.floor(forced), math.floor(forced) + 300 do
+				if Corridor.isNicheColumn(cx) and Corridor.tileAt(cx, CY - 1) ~= "#" and Corridor.tileAt(cx, CY + 1) ~= "#" then
+					spawnKid(cx)
+					break
+				end
+			end
+		end
+		local t = now()
+		if not kid then
+			if state.step < NINO.MIN_STEPS or t < nextKidAt or calmZone() then
+				return
+			end
+			local cx = findKidCrossing()
+			if cx == nil or kidRolledColumns[cx] then
+				return
+			end
+			kidRolledColumns[cx] = true
+			if math.random() >= NINO.CHANCE then
+				return
+			end
+			for _, it in items do
+				if not it.picked and it.cellX == cx then
+					return
+				end
+			end
+			if entity and entity.cellX == cx then
+				return
+			end
+			spawnKid(cx)
+			return
+		end
+		local k = kid
+		local distance = k.cellX + 0.5 - state.x
+		if not k.hurry and distance < 2.5 then
+			k.hurry = true -- te acercaste: se va rápido
+			if k.phase == "quieto" then
+				k.phase = "sigue"
+			end
+		end
+		-- se arrastra: avanza a tirones, con cada brazada del GIF
+		local pull = 0.25 + 1.5 * math.max(0, math.sin(kidFrame() / KS.frames * math.pi * 4)) ^ 2
+		local speed = NINO.SPEED * pull * (if k.hurry then 3 else 1)
+		local middle = CY + 0.5
+		local target = if k.dir > 0 then CY + 1.5 else CY - 0.5
+		if k.phase == "cruza" then
+			k.y += k.dir * speed * dt
+			if (k.dir > 0 and k.y >= middle) or (k.dir < 0 and k.y <= middle) then
+				k.y = middle
+				k.phase = if k.hurry then "sigue" else "quieto"
+				if not k.hurry then
+					task.delay(0.1, function()
+						if kid == k then
+							kidSay(NINO.SOUNDS.Carcajada)
+						end
+					end)
+				end
+			end
+		elseif k.phase == "quieto" then
+			k.pauseLeft -= dt
+			if k.pauseLeft <= 0 then
+				k.phase = "sigue"
+			end
+		else
+			k.y += k.dir * speed * dt
+			if (k.dir > 0 and k.y >= target) or (k.dir < 0 and k.y <= target) then
+				stopKidAudio()
+				kid = nil
+				nextKidAt = t + randomBetween(NINO.COOLDOWN)
+				return
+			end
+		end
+		kidSound.Position = Vector3.new((k.cellX + 0.5) * C, Config.EYE_HEIGHT, k.y * C)
+		-- pasitos al ritmo del balanceo (no pisa mientras está quieto)
+		local frameIndex = kidFrame()
+		if frameIndex ~= k.lastFrame then
+			k.lastFrame = frameIndex
+			if k.phase ~= "quieto" and table.find(KS.stepFrames, frameIndex) then
+				local c = kidCloseness()
+				local list = RUN.SOUNDS.Pasos
+				playSound(list[math.random(1, #list)], math.min(1, 0.08 + 0.4 * c * c), 1.35 + math.random() * 0.15)
+			end
+		end
+		-- tarareo (mientras camina) y risitas que se frenan
+		local a = kidAudio
+		if a then
+			if k.phase ~= "quieto" and t >= a.nextHum then
+				local list = NINO.SOUNDS.Tarareos
+				kidSay(list[math.random(1, #list)])
+				a.nextHum = t + 2.6 + math.random() * 1.2
+			end
+			if t >= a.nextGiggle then
+				local list = NINO.SOUNDS.Risitas
+				kidSay(list[math.random(1, #list)])
+				a.nextGiggle = t + 1.8 + math.random() * 2
+			end
+		end
+	end
+
+	function updateKidVisual()
+		local k = kid
+		if not k then
+			kidPart.Parent = nil
+			return
+		end
+		local dir = viewBasis()
+		local forward = (Vector2.new(k.cellX + 0.5, k.y) - Vector2.new(state.x, state.y)):Dot(dir)
+		if forward < 0.3 then
+			kidPart.Parent = nil
+			return
+		end
+		local camPos = camera.CFrame.Position
+		local pos = Vector3.new((k.cellX + 0.5) * C, kidHeight / 2 + state.bob, k.y * C)
+		kidPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+		kidPart.Parent = workspace
+		local frameIndex = if k.phase == "quieto" then 0 else kidFrame() -- quieto: cuadro fijo, de frente
+		local col = frameIndex % KS.columns
+		if k.dir > 0 then
+			-- la hoja espejada tiene cada cuadro dado vuelta dentro de su lugar
+			kidImg.Image = NINO.IMAGE_MIRROR
+		else
+			kidImg.Image = NINO.IMAGE
+		end
+		kidImg.ImageRectOffset = Vector2.new(col * KS.w, math.floor(frameIndex / KS.columns) * KS.h)
+		kidImg.ImageColor3 = shadeFor(math.min(0.85, forward / (Lighting.FogEnd / C) * 0.55))
+	end
+end -- Niño
+
+-- ─────────────────────────────────────────────────────────────
+-- ALUCINACIONES
+-- Desde el paso 200, cada tanto una cara aparece al fondo del pasillo
+-- parpadeando en la oscuridad y de golpe se te tira encima con un susto corto
+-- y apagado. No matan: solo incomodan.
+-- ─────────────────────────────────────────────────────────────
+local ALU = Config.ALUCINACION
+local hallu, nextHalluAt, updateHallucination, updateHallucinationVisual, stopHallucination
+do
+	hallu = nil
+	nextHalluAt = now() + randomBetween(ALU.COOLDOWN)
+	local haluHeight = ALU.SIZE * Config.WALL_HEIGHT
+	local haluPart, haluImg = billboardCard("Alucinacion", Vector2.new(208, 288))
+	haluPart.Size = Vector3.new(haluHeight * ALU.ASPECT, haluHeight, 0.05)
+	haluImg.Image = ALU.IMAGE
+	haluImg.ImageColor3 = shadeFor(0.2)
+
+	-- el susto va en pantalla, por encima del juego
+	local scareGui = screenGui("Alucinacion", 8)
+	local scareView = frame(scareGui, BLACK, 1)
+	scareView.ClipsDescendants = true
+	local dim = frame(scareView, BLACK, 0.45)
+	dim.Size = UDim2.fromScale(1, 1)
+	local face = Instance.new("ImageLabel")
+	face.BackgroundTransparency = 1
+	face.Image = ALU.IMAGE
+	face.ImageColor3 = shadeFor(0.12)
+	face.AnchorPoint = Vector2.new(0.5, 0.5)
+	face.Parent = scareView
+	local redEdge = Instance.new("ImageLabel")
+	redEdge.BackgroundTransparency = 1
+	redEdge.Image = Config.IMAGES.Vineta
+	redEdge.ImageColor3 = Color3.fromRGB(90, 0, 0)
+	redEdge.ImageTransparency = 0.45
+	redEdge.Size = UDim2.fromScale(1, 1)
+	redEdge.Parent = scareView
+	local lines = {}
+	for i = 1, 46 do
+		local l = frame(scareView, Color3.new(1, 1, 1), 1)
+		l.Size = UDim2.new(1, 0, 0, 1)
+		l.ZIndex = 2
+		lines[i] = l
+	end
+	local omenSound = nil
+
+	local function halluStatic(amount: number)
+		for _, l in lines do
+			l.Visible = amount > 0.01
+			if l.Visible then
+				local shade = if math.random() < 0.5 then 1 else 0
+				l.BackgroundColor3 = Color3.new(shade, shade, shade)
+				l.Position = UDim2.fromOffset(0, math.random() * viewH)
+				l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 3)
+				l.BackgroundTransparency = 1 - amount * math.random()
+			end
+		end
+	end
+
+	function stopHallucination()
+		if omenSound then
+			omenSound:Stop()
+			omenSound:Destroy()
+			omenSound = nil
+		end
+		hallu = nil
+	end
+
+	local function spawnHallucination()
+		hallu = { phase = "presagio", t = 0, omen = randomBetween(ALU.OMEN), x = state.x + ALU.DISTANCE }
+		omenSound = Instance.new("Sound")
+		omenSound.SoundId = ALU.SOUNDS.Presagio
+		omenSound.Volume = 1
+		omenSound.Parent = camera
+		omenSound:Play()
+	end
+
+	function updateHallucination(dt: number)
+		if workspace:GetAttribute("PruebaAlucinacion") then
+			workspace:SetAttribute("PruebaAlucinacion", nil)
+			stopHallucination()
+			spawnHallucination()
+		end
+		local t = now()
+		if not hallu then
+			if state.step < ALU.MIN_STEPS or t < nextHalluAt or calmZone() or runner then
+				return
+			end
+			nextHalluAt = t + randomBetween(ALU.COOLDOWN)
+			spawnHallucination()
+			return
+		end
+		local h = hallu
+		h.t += dt
+		if h.phase == "presagio" then
+			if runner then
+				stopHallucination() -- el Corredor tiene prioridad
+				return
+			end
+			h.x = math.max(h.x, state.x + 5) -- no se la puede alcanzar
+			if h.t >= h.omen then
+				if omenSound then
+					omenSound:Stop()
+				end
+				h.phase = "ataque"
+				h.t = 0
+				playSound(ALU.SOUNDS.Ataque, 1, 1)
+			end
+		elseif h.phase == "ataque" then
+			if h.t >= ALU.ATTACK then
+				h.phase = "resaca"
+				h.t = 0
+			end
+		elseif h.t >= ALU.AFTER then
+			stopHallucination()
+		end
+	end
+
+	function updateHallucinationVisual()
+		local h = hallu
+		scareGui.Enabled = h ~= nil and h.phase ~= "presagio"
+		scareView.Position = view.Position
+		scareView.Size = view.Size
+		if not h then
+			haluPart.Parent = nil
+			return
+		end
+		if h.phase == "presagio" then
+			-- al fondo, solo mirando adelante; aparece y desaparece de a cortes
+			local flick = math.floor(h.t * 14)
+			local dir = viewBasis()
+			local forward = (Vector2.new(h.x, CY + 0.5) - Vector2.new(state.x, state.y)):Dot(dir)
+			if state.lookTarget ~= 0 or Corridor.hash(flick, 77) < 0.28 or forward < 0.5 then
+				haluPart.Parent = nil
+				return
+			end
+			local jitter = (Corridor.hash(flick, 78) - 0.5) * Config.WALL_HEIGHT * 0.04
+			local camPos = camera.CFrame.Position
+			local pos = Vector3.new(h.x * C, Config.EYE_HEIGHT + state.bob - 0.06 * Config.WALL_HEIGHT, (CY + 0.5) * C + jitter)
+			haluPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+			haluPart.Parent = workspace
+			return
+		end
+		haluPart.Parent = nil
+		if h.phase == "ataque" then
+			-- la cara se te tira encima, tiembla y se corta de golpe
+			local k = h.t / ALU.ATTACK
+			local grow = math.min(1, h.t / 0.09)
+			local scale = 0.35 + grow * 0.75 + k * 0.08
+			local hgt = viewH * scale * 1.15
+			local sx = (math.random() - 0.5) * 14 * (1 - k * 0.5) * (viewH / 450)
+			local sy = (math.random() - 0.5) * 10 * (1 - k * 0.5) * (viewH / 450)
+			dim.Visible = true
+			redEdge.Visible = true
+			face.Visible = math.random() > 0.18 -- en algunos cuadros no está
+			face.Size = UDim2.fromOffset(hgt * ALU.ASPECT, hgt)
+			face.Position = UDim2.fromOffset(viewW / 2 + sx, viewH * 0.52 + sy)
+			halluStatic(0.22)
+		else
+			dim.Visible = false
+			redEdge.Visible = false
+			face.Visible = false
+			halluStatic(0.18 * (1 - h.t / ALU.AFTER))
+		end
+	end
+end -- alucinaciones
+
+-- ─────────────────────────────────────────────────────────────
+-- EL ASALTADOR
+-- Se asoma de golpe desde un hueco de adelante con un pequeño screamer.
+-- Desde que aparece tenés 5 s para empezar a alumbrarlo (linterna prendida
+-- mirando al frente) y tenés que mantenerlo alumbrado 3 s seguidos. Si se
+-- pasan los 5 s sin alumbrarlo, te mata.
+-- ─────────────────────────────────────────────────────────────
+local ASA = Config.ASALTADOR
+local asalt, nextAsaltAt, updateAsaltador, updateAsaltadorVisual, stopAsaltador, asaltFrameOffset
+do
+	asalt = nil
+	nextAsaltAt = now() + randomBetween(ASA.COOLDOWN)
+	local AS = ASA.SHEET
+	local STRIPS = 24
+	local asaHeight = ASA.HEIGHT * Config.WALL_HEIGHT
+	local asaPart = Instance.new("Part")
+	asaPart.Name = "Asaltador"
+	asaPart.Anchored = true
+	asaPart.CanCollide = false
+	asaPart.CanQuery = false
+	asaPart.CanTouch = false
+	asaPart.CastShadow = false
+	asaPart.Transparency = 1
+	asaPart.Size = Vector3.new(asaHeight * AS.w / AS.h, asaHeight, 0.05)
+	local asaGui = Instance.new("SurfaceGui")
+	asaGui.Face = Enum.NormalId.Front
+	asaGui.LightInfluence = 0
+	asaGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	asaGui.CanvasSize = Vector2.new(AS.w * 4, AS.h * 4)
+	asaGui.Parent = asaPart
+	local strips = {}
+	for i = 0, STRIPS - 1 do
+		local img = Instance.new("ImageLabel")
+		img.BackgroundTransparency = 1
+		img.BorderSizePixel = 0
+		img.Image = ASA.IMAGE
+		img.ImageRectSize = Vector2.new(AS.w / STRIPS, AS.h)
+		img.Size = UDim2.fromScale(1 / STRIPS, 1)
+		img.Position = UDim2.fromScale(i / STRIPS, 0)
+		img.Parent = asaGui
+		strips[i + 1] = img
+	end
+
+	-- screamer al aparecer y aviso mientras corre el tiempo (en pantalla)
+	local overGui = screenGui("Asaltador", 9)
+	local overView = frame(overGui, BLACK, 1)
+	overView.ClipsDescendants = true
+	local popImg = Instance.new("ImageLabel")
+	popImg.BackgroundTransparency = 1
+	popImg.Image = ASA.IMAGE
+	popImg.ImageRectSize = Vector2.new(AS.w, AS.h)
+	popImg.AnchorPoint = Vector2.new(0.5, 0.5)
+	popImg.Parent = overView
+	local warnEdge = Instance.new("ImageLabel")
+	warnEdge.BackgroundTransparency = 1
+	warnEdge.Image = Config.IMAGES.Vineta
+	warnEdge.ImageColor3 = Color3.fromRGB(120, 0, 0)
+	warnEdge.Size = UDim2.fromScale(1, 1)
+	warnEdge.Parent = overView
+	local warnText = label(overView, "", 20)
+	warnText.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+	warnText.AnchorPoint = Vector2.new(0.5, 0.8)
+	warnText.TextStrokeTransparency = 1
+	local waitSound = nil
+
+	function asaltFrameOffset(index: number): Vector2
+		return Vector2.new((index % AS.columns) * AS.w, math.floor(index / AS.columns) * AS.h)
+	end
+
+	local function asaltFrame(): number
+		return math.floor(now() * 1000 / AS.frameMs) % AS.frames
+	end
+
+	function stopAsaltador()
+		if waitSound then
+			waitSound:Stop()
+			waitSound:Destroy()
+			waitSound = nil
+		end
+		asalt = nil
+	end
+
+	local function spawnAsaltador(): boolean
+		if asalt or runner or state.hide then
+			return false
+		end
+		local px = math.floor(state.x)
+		local options = {}
+		for cx = px + ASA.DISTANCE[1], px + ASA.DISTANCE[2] do
+			if Corridor.isNicheColumn(cx) and not (entity and entity.cellX == cx) then
+				for _, row in { CY - 1, CY + 1 } do
+					if Corridor.tileAt(cx, row) ~= "#" then
+						table.insert(options, { cx = cx, row = row })
+					end
+				end
+			end
+		end
+		if #options == 0 then
+			return false
+		end
+		local o = options[math.random(1, #options)]
+		asalt = { cellX = o.cx, row = o.row, t = 0, lit = 0, phase = "acecha", leave = 0, caught = false }
+		playSound(ASA.SOUNDS.Pop, 1, 1)
+		waitSound = Instance.new("Sound")
+		waitSound.SoundId = ASA.SOUNDS.Espera
+		waitSound.Volume = 1
+		waitSound.Parent = camera
+		waitSound:Play()
+		return true
+	end
+
+	local function asaltIsLit(): boolean
+		if not asalt or not flashlight.on then
+			return false
+		end
+		if state.lookTarget ~= 0 or math.abs(state.lookOffset) > 0.5 then
+			return false -- hay que mirarlo de frente
+		end
+		return asalt.cellX + 0.5 > state.x
+	end
+
+	function updateAsaltador(dt: number)
+		if workspace:GetAttribute("PruebaAsaltador") then
+			workspace:SetAttribute("PruebaAsaltador", nil)
+			stopAsaltador()
+			spawnAsaltador()
+		end
+		local t = now()
+		if not asalt then
+			if state.step < ASA.MIN_STEPS or t < nextAsaltAt or calmZone() then
+				return
+			end
+			if not spawnAsaltador() then
+				nextAsaltAt = t + 1.5 -- no había hueco: probar en un rato
+				return
+			end
+			nextAsaltAt = t + randomBetween(ASA.COOLDOWN)
+			return
+		end
+		local a = asalt
+		a.t += dt
+		if a.phase == "se_va" then
+			a.leave += dt
+			if a.leave >= 0.6 then
+				stopAsaltador()
+			end
+			return
+		end
+		-- no se lo puede dejar atrás: se queda en un hueco de adelante
+		if a.cellX + 0.5 < state.x + 1.2 then
+			a.cellX = math.floor(state.x) + 2
+		end
+		if asaltIsLit() then
+			a.caught = true -- lo alumbraste antes de los 5 s: ya no te puede matar
+			a.lit += dt
+			if a.lit >= ASA.LIGHT_NEEDED then
+				a.phase = "se_va"
+				a.leave = 0
+				if waitSound then
+					waitSound:Stop()
+				end
+				playSound(BOB.SOUNDS.Desaparecer, 1, 1)
+				return
+			end
+		elseif not a.caught and a.t >= ASA.DEADLINE then
+			killPlayer("asaltador")
+			return
+		end
+		if waitSound then
+			waitSound.Volume = if a.caught then 0.5 else 1
+		end
+	end
+
+	function updateAsaltadorVisual()
+		local a = asalt
+		overGui.Enabled = a ~= nil
+		overView.Position = view.Position
+		overView.Size = view.Size
+		if not a then
+			asaPart.Parent = nil
+			return
+		end
+		local frameOffset = asaltFrameOffset(asaltFrame())
+		-- asomado desde el borde del hueco, al costado del pasillo
+		local edge = if a.row < CY then CY + 0.12 else CY + 0.88
+		local dir = viewBasis()
+		local forward = (Vector2.new(a.cellX + 0.5, edge) - Vector2.new(state.x, state.y)):Dot(dir)
+		if forward < 0.3 then
+			asaPart.Parent = nil
+		else
+			local shake = if a.phase == "acecha" then (math.random() - 0.5) * 0.015 * (1 + a.t) * Config.WALL_HEIGHT else 0
+			local camPos = camera.CFrame.Position
+			local pos = Vector3.new((a.cellX + 0.5) * C, Config.EYE_HEIGHT + state.bob - asaHeight * 0.05 + shake, edge * C + shake)
+			asaPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+			asaPart.Parent = workspace
+			local sink = if a.phase == "se_va" then math.min(1, a.leave / 0.6) else 0 -- se deshace de a tiras
+			for i, img in strips do
+				img.ImageRectOffset = frameOffset + Vector2.new((i - 1) * AS.w / STRIPS, 0)
+				img.Visible = not (sink > 0 and Corridor.hash(i - 1, 61) < sink)
+			end
+		end
+		-- screamer al aparecer
+		if a.t < ASA.POP and a.phase == "acecha" then
+			local k = a.t / ASA.POP
+			local h = viewH * (0.9 + k * 0.25)
+			popImg.Visible = true
+			popImg.ImageRectOffset = frameOffset
+			popImg.Size = UDim2.fromOffset(h * AS.w / AS.h, h)
+			popImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 18, viewH / 2 + (math.random() - 0.5) * 12)
+			warnEdge.Visible = false
+			warnText.Visible = false
+			return
+		end
+		popImg.Visible = false
+		if a.phase ~= "acecha" then
+			warnEdge.Visible = false
+			warnText.Visible = false
+			return
+		end
+		-- bordes rojos que laten más rápido a medida que se acaba el tiempo
+		local left = math.max(0, ASA.DEADLINE - a.t)
+		local pulse = 0.5 + 0.5 * math.sin(a.t * (6 + (ASA.DEADLINE - left) * 3))
+		warnEdge.Visible = true
+		warnEdge.ImageTransparency = 1 - (if a.caught then 0.15 else 0.25 + pulse * 0.3)
+		warnText.Visible = true
+		warnText.Position = UDim2.fromOffset(viewW / 2, viewH - 60)
+		if a.caught then
+			warnText.Text = string.format("照らし続けろ… %d", math.ceil(ASA.LIGHT_NEEDED - a.lit))
+			warnText.TextColor3 = Color3.fromRGB(240, 230, 200)
+			warnText.TextTransparency = 0.1
+		else
+			warnText.Text = "照らせ！"
+			warnText.TextColor3 = Color3.fromRGB(200, 20, 20)
+			warnText.TextTransparency = 1 - (0.6 + pulse * 0.4)
+		end
+	end
+end -- Asaltador
+
 -- ─────────────────────────────────────────────────────────────
 -- MUERTE: el susto de la entidad y la pantalla final (W para volver)
 -- ─────────────────────────────────────────────────────────────
@@ -2342,13 +2979,15 @@ do
 		local duration = if def then def.scareDuration else BOB.SCARE_DURATION
 		if typeId == "corredor" then
 			duration = RUN.SCARE_DURATION
+		elseif typeId == "asaltador" then
+			duration = ASA.SCARE_DURATION
 		end
 		gameOver = {
 			at = now(),
 			typeId = typeId,
 			duration = duration,
 			look = if def then def.looks[def.look] else nil,
-			style = if def then def.scareStyle elseif typeId == "corredor" then "corredor" else "ojo",
+			style = if def then def.scareStyle elseif typeId == "corredor" or typeId == "asaltador" then typeId else "ojo",
 			steps = state.step,
 			title = lines[math.random(1, #lines)],
 			sub = Config.DEATH_SUBLINES[math.random(1, #Config.DEATH_SUBLINES)],
@@ -2361,10 +3000,16 @@ do
 		runner = nil
 		stopWatcherAudio()
 		watcher = nil
+		stopKidAudio()
+		kid = nil
+		stopHallucination()
+		stopAsaltador()
 		hum:Stop()
 		table.clear(heldLookKeys)
 		if def then
 			playSound(def.scareSound, def.scareVolume, 1)
+		elseif typeId == "asaltador" then
+			playSound(ASA.SOUNDS.Grito, 1, 1)
 		elseif typeId == "corredor" then
 			if RUN.SCARE_SOUND ~= "" then
 				playSound(RUN.SCARE_SOUND, RUN.SCARE_VOLUME, 1)
@@ -2428,6 +3073,23 @@ do
 			)
 			scareFlash.Visible = math.random() < 0.3
 			showStatic(10, 0.12)
+			return
+		end
+		if inScare and gameOver.style == "asaltador" then
+			-- la cara encima, temblando, con cortes rojos
+			scareBlack.Visible = false
+			scareWhite.Visible = false
+			showStatic(0, 0)
+			local AS = ASA.SHEET
+			local h = viewH * (1.15 + t * 0.12)
+			local w = h * AS.w / AS.h
+			scareImg.Visible = true
+			scareImg.Image = ASA.IMAGE
+			scareImg.ImageRectSize = Vector2.new(AS.w, AS.h)
+			scareImg.ImageRectOffset = asaltFrameOffset(math.floor(t * 12) % AS.frames)
+			scareImg.ImageColor3 = if math.random() < 0.2 then Color3.fromRGB(190, 110, 110) else Color3.new(1, 1, 1)
+			scareImg.Size = UDim2.fromOffset(w, h)
+			scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 30, viewH / 2 + (math.random() - 0.5) * 20)
 			return
 		end
 		if inScare and gameOver.style == "corredor" then
@@ -2688,6 +3350,14 @@ local function resetGame()
 	stopWatcherAudio()
 	watcher = nil
 	nextWatcherAt = now() + randomBetween(OBS.COOLDOWN)
+	stopKidAudio()
+	kid = nil
+	nextKidAt = now() + randomBetween(NINO.COOLDOWN)
+	table.clear(kidRolledColumns)
+	stopHallucination()
+	nextHalluAt = now() + randomBetween(ALU.COOLDOWN)
+	stopAsaltador()
+	nextAsaltAt = now() + randomBetween(ASA.COOLDOWN)
 	nextBobAt = now() + randomBetween(BOB.COOLDOWN)
 	updateWorld()
 	updateItemSpawns()
@@ -2755,6 +3425,9 @@ RunService.RenderStepped:Connect(function(dt)
 		updateEntityVisual()
 		updateWatcherVisual()
 		updateRunnerVisual()
+		updateKidVisual()
+		updateHallucinationVisual()
+		updateAsaltadorVisual()
 		updateGameOver()
 		return
 	end
@@ -2793,6 +3466,11 @@ RunService.RenderStepped:Connect(function(dt)
 	if not gameOver then
 		updateWatcher(dt)
 		updateRunner(dt)
+		updateKid(dt)
+		updateHallucination(dt)
+	end
+	if not gameOver then
+		updateAsaltador(dt)
 	end
 	if gameOver then
 		return -- te atrapó este mismo cuadro
@@ -2802,6 +3480,9 @@ RunService.RenderStepped:Connect(function(dt)
 	updateEntityVisual()
 	updateWatcherVisual()
 	updateRunnerVisual()
+	updateKidVisual()
+	updateHallucinationVisual()
+	updateAsaltadorVisual()
 	updateLighting()
 	updateHud()
 	updateInventory(dt)
