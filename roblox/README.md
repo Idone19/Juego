@@ -33,6 +33,10 @@ El código está en Luau dentro de `src/` y se pasa a Roblox Studio con
 - `workspace:SetAttribute("PruebaEntidad", "muneca")` → la Muñeca aparece ya;
   `workspace:GetAttribute("PruebaEntidadEn")` dice en qué columna y lado.
 - `workspace:SetAttribute("PruebaMuneca", "clara")` → cambia la foto de la Muñeca.
+- `workspace:SetAttribute("PruebaPuerta", true)` → el pasillo sigue después de la
+  puerta del paso 1000 (la tienda todavía no está en Roblox).
+- `PruebaObservador` / `PruebaNino` (con una columna), `PruebaCorredor`,
+  `PruebaAlucinacion`, `PruebaAsaltador`, `PruebaManiqui`, `PruebaCartel` → aparecen ya.
 
 ## Cómo probarlo
 

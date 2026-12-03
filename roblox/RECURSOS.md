@@ -132,3 +132,27 @@ licencia CC0 (ver `imagenes/LEEME.txt`). No usar los IDs viejos de "muneca",
 |---|---|
 | asalto_cuadros.png (108 cuadros a la mitad, 9 columnas) | 82567746262795 |
 | asalto_pop.wav / asalto_espera.wav / asalto_grito.wav | 117878615867519, 139316292556756, 91690455765136 |
+
+## Escudo y maniquí del pasillo
+
+| Archivo | ID |
+|---|---|
+| maniqui_cara.png (la cara dibujada con fibra) | 113563938026475 |
+| maniqui_crujido1..3.wav | 110659980559859, 107319169695766, 85715510086831 |
+| maniqui_campana.wav / maniqui_risa.wav / maniqui_voz.wav | 98113012111444, 116203389132093, 79460242689938 |
+| recoger_objeto.wav | 124314290492018 |
+| escudo_golpe.wav | 131606018562497 |
+| herida_muneca / sombra / ojo / corredor / asaltador | 135535231731958, 131853564164590, 128800851920995, 82420858054465, 104264754591569 |
+
+## El cartel
+
+(El filtro de texto de Roblox oculta los nombres de casi todos estos archivos con "#####"; se identificaron por su contenido.)
+
+| Archivo | ID |
+|---|---|
+| cartel_tabla.png | 101341293479336 |
+| cartel_luz_roja.png / apagada | 84427376144066, 90626848698513 |
+| cartel_luz_verde.png / apagada | 115888809695886, 92354702350329 |
+| textos 動くな / 進め / 見ていた / 動けない (sin chorreaduras) | 75779557107587, 129528513904726, 92274912220027, 131674100280000 |
+| cartel_cae / rojo / tic / verde / sube | 94464591435347, 113067929495917, 96849207178117, 104309923575978, 86721969148652 |
+| cartel_risa_fea / risita | 116878796626309, 120502218739782 |

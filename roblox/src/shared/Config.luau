@@ -362,6 +362,80 @@ Config.ASALTADOR = {
 	SCARE_DURATION = 2.2,
 }
 
+-- ─────────────────────────────────────────────────────────────
+-- EL MANIQUÍ EN EL PASILLO (desde el paso 1500): se asoma desde un hueco,
+-- con un travelling de cámara, y te ofrece un escudo. En Roblox es 3D de
+-- verdad, armado con piezas igual que el modelo de la web.
+-- ─────────────────────────────────────────────────────────────
+Config.MANIQUI = {
+	MIN_STEPS = 1500,
+	COOLDOWN = { 240, 480 },
+	CHANCE = 0.2,
+	DISTANCE = { 2, 2 },
+	SCALE = 1.15, -- el modelo mide en "alturas de pared"
+	ZOOM_TIME = 1.9,
+	FACE = "rbxassetid://113563938026475", -- la cara dibujada con fibra (256x352)
+	SOUNDS = {
+		Crujidos = { "rbxassetid://110659980559859", "rbxassetid://107319169695766", "rbxassetid://85715510086831" },
+		Campana = "rbxassetid://98113012111444",
+		Risa = "rbxassetid://116203389132093",
+		Voz = "rbxassetid://79460242689938", -- clic grave por cada par de letras
+	},
+}
+
+-- Lo que dice (VENDOR_TALK de la web, partes del pasillo)
+Config.MANIQUI_TALK = {
+	pasillo = {
+		lines = { "……こんばんは :)", "迷っていますか？", "助けが 必要ですか？" },
+		choices = { { "はい", "pasilloSi" }, { "いいえ", "pasilloNo" } },
+	},
+	pasilloSi = {
+		lines = {
+			"わかりました :)",
+			{ text = "どうぞ。 盾です。", give = "escudo" },
+			"一度だけ あなたを 守ってくれます。",
+			"では…… 幸運を :)",
+		},
+	},
+	pasilloNo = { lines = { "そうですか。", { text = "幸運を 祈ります :)", jerk = 0.35 } } },
+	pasilloYa = {
+		lines = { { text = "ふふ…… ふふふ :)", laugh = true }, "もう 盾を 持っていますね。", "……では、 もう一度。 幸運を :)" },
+	},
+}
+
+-- ─────────────────────────────────────────────────────────────
+-- EL CARTEL (desde el paso 1700): luz roja, luz verde. Si avanzás en rojo,
+-- 15 segundos sin poder moverte y una risa horrible.
+-- ─────────────────────────────────────────────────────────────
+Config.CARTEL = {
+	MIN_STEPS = 1700,
+	COOLDOWN = { 60, 150 },
+	FIRST_DELAY = { 8, 30 },
+	RED_TIME = { 3.5, 7 },
+	FREEZE_SECONDS = 15,
+	IMAGES = {
+		Tabla = "rbxassetid://101341293479336", -- 360x520, hecha a mano
+		LuzRoja = "rbxassetid://84427376144066",
+		LuzRojaApagada = "rbxassetid://90626848698513",
+		LuzVerde = "rbxassetid://115888809695886",
+		LuzVerdeApagada = "rbxassetid://92354702350329",
+		-- textos pintados a pincel (300x150), sin chorreaduras para que no parezcan sangre
+		["動くな"] = "rbxassetid://75779557107587",
+		["進め"] = "rbxassetid://129528513904726",
+		["見ていた"] = "rbxassetid://92274912220027",
+		["動けない"] = "rbxassetid://131674100280000",
+	},
+	SOUNDS = {
+		Cae = "rbxassetid://94464591435347",
+		Rojo = "rbxassetid://113067929495917", -- lamparita y tarareo (8 s)
+		Tic = "rbxassetid://96849207178117",
+		Verde = "rbxassetid://104309923575978",
+		Sube = "rbxassetid://86721969148652",
+		RisaFea = "rbxassetid://116878796626309",
+		Risita = "rbxassetid://120502218739782",
+	},
+}
+
 Config.STEPS_TO_MAX_TENSION = 300
 Config.SHOP_CALM_COLUMNS = 40 -- antes de la puerta no aparecen entidades
 
@@ -411,7 +485,33 @@ Config.ITEMS = {
 		hint = "Mで見る",
 	},
 }
-Config.ITEM_ORDER = { "linterna", "mapa" } -- orden en que se revisan
+Config.ITEMS.escudo = {
+	name = "盾",
+	image = "Escudo",
+	aspect = 1, -- el dibujo es de 200x200
+	worldWidth = 0.45,
+	minColumn = Config.DOOR_COL + 4, -- recién del otro lado de la puerta (después del paso 1000)
+	maxColumn = Config.DOOR_COL + 40,
+	respawnAhead = { 40, 80 },
+	afterDoor = true,
+	hint = "一度だけ 致命的な攻撃を防ぐ",
+}
+Config.ITEM_ORDER = { "linterna", "mapa", "escudo" } -- orden en que se revisan
+
+-- El escudo frena un ataque mortal: la entidad grita herida y se va
+Config.ESCUDO = {
+	SOUNDS = {
+		Golpe = "rbxassetid://131606018562497",
+		Herida = {
+			muneca = "rbxassetid://135535231731958",
+			sombra = "rbxassetid://131853564164590",
+			ojo = "rbxassetid://128800851920995",
+			corredor = "rbxassetid://82420858054465",
+			otra = "rbxassetid://104264754591569", -- el Asaltador y cualquier otra
+		},
+	},
+}
+Config.SOUNDS.Recoger = "rbxassetid://124314290492018" -- clic al recibir algo
 
 Config.COLORS = {
 	Pared = Color3.fromRGB(226, 226, 224), -- el fondo claro de la foto del gato

@@ -393,7 +393,7 @@ local function updateItemSpawns()
 				waiting = true
 			end
 		end
-		if not has(itemType) and not waiting then
+		if not has(itemType) and not waiting and not (def.afterDoor and state.x < Config.DOOR_COL) then
 			if not spawnedOnce[itemType] then
 				spawnedOnce[itemType] = true
 				spawnItem(itemType, math.max(def.minColumn, px + 3), math.max(def.maxColumn or def.minColumn, px + 3))
@@ -882,2545 +882,3672 @@ local function updateLighting()
 	beamOut[4].Size = UDim2.fromOffset(math.max(0, viewW - rr), r * 2)
 end
 
--- ─────────────────────────────────────────────────────────────
--- BOB (el ojo; STALKER de la web)
--- Aparece en el pasillo DETRÁS tuyo, a 6 casillas, flotando a la altura de
--- los ojos. Te avisa con un suspiro que llega desde atrás.
---  - Si NO lo mirás, se va acercando de a poco (aunque camines, te sigue).
---  - Si te das vuelta y lo mirás (S), se queda quieto.
---  - Si lo mirás con la linterna prendida, se deshace en tiras y desaparece.
---  - Si llega hasta vos, te atrapa.
--- Sonido: retumbo grave, chillido que sube al acercarse, parpadeos húmedos y
--- respiración; todo apagado ("de espaldas") cuando está detrás y nítido
--- cuando lo mirás. Los sonidos son grabaciones de los sintetizados de la web.
--- ─────────────────────────────────────────────────────────────
--- (lo que se usa fuera de este bloque)
-local BOB, SHEET, randomBetween, getTension, calmZone, bobFrameIndex
-local bobFrameOffset, lowpassGain, approach, destroyBobAudio, stopBobAudio, applyBobAudio
-local bob, nextBobAt, killPlayer, updateBob, updateBobVisual
-do
-	BOB = Config.BOB
-	SHEET = BOB.SHEET
+-- Todo lo que sigue va dentro de una función: así cada parte tiene su propio
+-- límite de 200 variables de Roblox (Luau) y el juego puede seguir creciendo.
+(function()
+	-- ─────────────────────────────────────────────────────────────
+	-- BOB (el ojo; STALKER de la web)
+	-- Aparece en el pasillo DETRÁS tuyo, a 6 casillas, flotando a la altura de
+	-- los ojos. Te avisa con un suspiro que llega desde atrás.
+	--  - Si NO lo mirás, se va acercando de a poco (aunque camines, te sigue).
+	--  - Si te das vuelta y lo mirás (S), se queda quieto.
+	--  - Si lo mirás con la linterna prendida, se deshace en tiras y desaparece.
+	--  - Si llega hasta vos, te atrapa.
+	-- Sonido: retumbo grave, chillido que sube al acercarse, parpadeos húmedos y
+	-- respiración; todo apagado ("de espaldas") cuando está detrás y nítido
+	-- cuando lo mirás. Los sonidos son grabaciones de los sintetizados de la web.
+	-- ─────────────────────────────────────────────────────────────
+	-- (lo que se usa fuera de este bloque)
+	local BOB, SHEET, randomBetween, getTension, calmZone, bobFrameIndex
+	local bobFrameOffset, lowpassGain, approach, destroyBobAudio, stopBobAudio, applyBobAudio
+	local bob, nextBobAt, killPlayer, updateBob, updateBobVisual
+	do
+		BOB = Config.BOB
+		SHEET = BOB.SHEET
 
-	function randomBetween(range): number
-		return range[1] + math.random() * (range[2] - range[1])
-	end
-
-	function getTension(): number
-		return math.min(1, state.step / Config.STEPS_TO_MAX_TENSION)
-	end
-
-	function calmZone(): boolean
-		-- cerca de la puerta de la tienda no aparecen entidades
-		return state.x > Config.DOOR_COL - Config.SHOP_CALM_COLUMNS
-	end
-
-	function bobFrameIndex(speed: number): number
-		return math.floor(now() * 1000 * speed / SHEET.frameMs) % SHEET.frames
-	end
-
-	function bobFrameOffset(index: number): Vector2
-		return Vector2.new((index % SHEET.columns) * SHEET.w, math.floor(index / SHEET.columns) * SHEET.h)
-	end
-
-	-- La imagen: una tarjeta que siempre mira a la cámara, partida en tiras
-	-- (así se puede deshacer en tiras como en la web)
-	local bobWidth = BOB.WIDTH * Config.WALL_HEIGHT
-	local bobHeight = bobWidth * SHEET.h / SHEET.w
-	local bobPart = Instance.new("Part")
-	bobPart.Name = "Bob"
-	bobPart.Anchored = true
-	bobPart.CanCollide = false
-	bobPart.CanQuery = false
-	bobPart.CanTouch = false
-	bobPart.CastShadow = false
-	bobPart.Transparency = 1
-	bobPart.Size = Vector3.new(bobWidth, bobHeight, 0.05)
-	local bobGui = Instance.new("SurfaceGui")
-	bobGui.Face = Enum.NormalId.Front
-	bobGui.LightInfluence = 0
-	bobGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-	bobGui.CanvasSize = Vector2.new(SHEET.w * 4, SHEET.h * 4)
-	bobGui.Parent = bobPart
-	local bobStrips = {}
-	local stripW = SHEET.w / BOB.STRIPS
-	for i = 0, BOB.STRIPS - 1 do
-		local img = Instance.new("ImageLabel")
-		img.BackgroundTransparency = 1
-		img.BorderSizePixel = 0
-		img.Image = BOB.IMAGE
-		img.ImageRectSize = Vector2.new(stripW, SHEET.h)
-		img.Size = UDim2.fromScale(1 / BOB.STRIPS, 1)
-		img.Position = UDim2.fromScale(i / BOB.STRIPS, 0)
-		img.Parent = bobGui
-		bobStrips[i + 1] = img
-	end
-
-	-- Advertencia roja en los bordes cuando se acerca y no lo mirás
-	local bobVignette = Instance.new("ImageLabel")
-	bobVignette.BackgroundTransparency = 1
-	bobVignette.Image = Config.IMAGES.Vineta
-	bobVignette.ImageColor3 = Color3.fromRGB(40, 0, 0)
-	bobVignette.Size = UDim2.fromScale(1, 1)
-	bobVignette.ZIndex = 0
-	bobVignette.Visible = false
-	bobVignette.Parent = view
-
-	-- ── Sonido de Bob ──
-	-- El filtro "de espaldas" de la web (un pasabajos) se calcula como volumen:
-	-- cuánto deja pasar un pasabajos de Q=1 a esa frecuencia.
-	function lowpassGain(freq: number, cutoff: number): number
-		local r = freq / cutoff
-		return 1 / math.sqrt((1 - r * r) ^ 2 + r * r)
-	end
-
-	function approach(current: number, target: number, tau: number, dt: number): number
-		return current + (target - current) * (1 - math.exp(-dt / tau))
-	end
-
-	local bobAudio = nil
-
-	local function loopSound(id: string): Sound
-		local s = Instance.new("Sound")
-		s.SoundId = id
-		s.Looped = true
-		s.Volume = 0
-		s.Parent = camera
-		s:Play()
-		return s
-	end
-
-	function destroyBobAudio()
-		if not bobAudio then
-			return
+		function randomBetween(range): number
+			return range[1] + math.random() * (range[2] - range[1])
 		end
-		bobAudio.retumbo:Destroy()
-		bobAudio.chillido:Destroy()
-		bobAudio.respiracion:Destroy()
-		bobAudio = nil
-	end
 
-	local function startBobAudio()
-		destroyBobAudio()
-		playSound(BOB.SOUNDS.Suspiro, 1, 1)
-		bobAudio = {
-			started = now(),
-			stopping = false,
-			stopAt = 0,
-			master = 0,
-			cutoff = 900,
-			drone = 0,
-			whineFreq = 1700,
-			whine = 0,
-			breath = 0,
-			-- objetivos (setTargetAtTime de la web)
-			cutoffT = 900,
-			droneT = 0,
-			whineFreqT = 1700,
-			whineT = 0,
-			breathT = 0,
-			retumbo = loopSound(BOB.SOUNDS.Retumbo),
-			chillido = loopSound(BOB.SOUNDS.Chillido),
-			respiracion = loopSound(BOB.SOUNDS.Respiracion),
-			nextBlink = now() + 2.5,
-		}
-	end
-
-	function stopBobAudio()
-		if bobAudio and not bobAudio.stopping then
-			bobAudio.stopping = true
-			bobAudio.stopAt = now()
+		function getTension(): number
+			return math.min(1, state.step / Config.STEPS_TO_MAX_TENSION)
 		end
-	end
 
-	-- Cada cuadro: lleva los valores hacia su objetivo y los aplica a los sonidos
-	function applyBobAudio(dt: number)
-		local a = bobAudio
-		if not a then
-			return
+		function calmZone(): boolean
+			-- cerca de la puerta de la tienda no aparecen entidades
+			return state.x > Config.DOOR_COL - Config.SHOP_CALM_COLUMNS and state.x < Config.DOOR_COL
 		end
-		local masterTarget = if a.stopping then 0 elseif now() >= a.started + 1.2 then 0.55 else 0
-		a.master = approach(a.master, masterTarget, if a.stopping then 0.15 else 0.8, dt)
-		a.cutoff = approach(a.cutoff, a.cutoffT, 0.1, dt)
-		a.drone = approach(a.drone, a.droneT, 0.2, dt)
-		a.whineFreq = approach(a.whineFreq, a.whineFreqT, 0.3, dt)
-		a.whine = approach(a.whine, a.whineT, 0.2, dt)
-		a.breath = approach(a.breath, a.breathT, 0.3, dt)
-		a.retumbo.Volume = a.master * a.drone / 0.45 * lowpassGain(48, a.cutoff)
-		a.chillido.Volume = a.master * a.whine / 0.5 * lowpassGain(a.whineFreq, a.cutoff)
-		a.chillido.PlaybackSpeed = a.whineFreq / 1700
-		a.respiracion.Volume = a.master * a.breath / 1.279 * lowpassGain(800, a.cutoff)
-		if a.stopping and now() > a.stopAt + 1 then
+
+		function bobFrameIndex(speed: number): number
+			return math.floor(now() * 1000 * speed / SHEET.frameMs) % SHEET.frames
+		end
+
+		function bobFrameOffset(index: number): Vector2
+			return Vector2.new((index % SHEET.columns) * SHEET.w, math.floor(index / SHEET.columns) * SHEET.h)
+		end
+
+		-- La imagen: una tarjeta que siempre mira a la cámara, partida en tiras
+		-- (así se puede deshacer en tiras como en la web)
+		local bobWidth = BOB.WIDTH * Config.WALL_HEIGHT
+		local bobHeight = bobWidth * SHEET.h / SHEET.w
+		local bobPart = Instance.new("Part")
+		bobPart.Name = "Bob"
+		bobPart.Anchored = true
+		bobPart.CanCollide = false
+		bobPart.CanQuery = false
+		bobPart.CanTouch = false
+		bobPart.CastShadow = false
+		bobPart.Transparency = 1
+		bobPart.Size = Vector3.new(bobWidth, bobHeight, 0.05)
+		local bobGui = Instance.new("SurfaceGui")
+		bobGui.Face = Enum.NormalId.Front
+		bobGui.LightInfluence = 0
+		bobGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		bobGui.CanvasSize = Vector2.new(SHEET.w * 4, SHEET.h * 4)
+		bobGui.Parent = bobPart
+		local bobStrips = {}
+		local stripW = SHEET.w / BOB.STRIPS
+		for i = 0, BOB.STRIPS - 1 do
+			local img = Instance.new("ImageLabel")
+			img.BackgroundTransparency = 1
+			img.BorderSizePixel = 0
+			img.Image = BOB.IMAGE
+			img.ImageRectSize = Vector2.new(stripW, SHEET.h)
+			img.Size = UDim2.fromScale(1 / BOB.STRIPS, 1)
+			img.Position = UDim2.fromScale(i / BOB.STRIPS, 0)
+			img.Parent = bobGui
+			bobStrips[i + 1] = img
+		end
+
+		-- Advertencia roja en los bordes cuando se acerca y no lo mirás
+		local bobVignette = Instance.new("ImageLabel")
+		bobVignette.BackgroundTransparency = 1
+		bobVignette.Image = Config.IMAGES.Vineta
+		bobVignette.ImageColor3 = Color3.fromRGB(40, 0, 0)
+		bobVignette.Size = UDim2.fromScale(1, 1)
+		bobVignette.ZIndex = 0
+		bobVignette.Visible = false
+		bobVignette.Parent = view
+
+		-- ── Sonido de Bob ──
+		-- El filtro "de espaldas" de la web (un pasabajos) se calcula como volumen:
+		-- cuánto deja pasar un pasabajos de Q=1 a esa frecuencia.
+		function lowpassGain(freq: number, cutoff: number): number
+			local r = freq / cutoff
+			return 1 / math.sqrt((1 - r * r) ^ 2 + r * r)
+		end
+
+		function approach(current: number, target: number, tau: number, dt: number): number
+			return current + (target - current) * (1 - math.exp(-dt / tau))
+		end
+
+		local bobAudio = nil
+
+		local function loopSound(id: string): Sound
+			local s = Instance.new("Sound")
+			s.SoundId = id
+			s.Looped = true
+			s.Volume = 0
+			s.Parent = camera
+			s:Play()
+			return s
+		end
+
+		function destroyBobAudio()
+			if not bobAudio then
+				return
+			end
+			bobAudio.retumbo:Destroy()
+			bobAudio.chillido:Destroy()
+			bobAudio.respiracion:Destroy()
+			bobAudio = nil
+		end
+
+		local function startBobAudio()
 			destroyBobAudio()
+			playSound(BOB.SOUNDS.Suspiro, 1, 1)
+			bobAudio = {
+				started = now(),
+				stopping = false,
+				stopAt = 0,
+				master = 0,
+				cutoff = 900,
+				drone = 0,
+				whineFreq = 1700,
+				whine = 0,
+				breath = 0,
+				-- objetivos (setTargetAtTime de la web)
+				cutoffT = 900,
+				droneT = 0,
+				whineFreqT = 1700,
+				whineT = 0,
+				breathT = 0,
+				retumbo = loopSound(BOB.SOUNDS.Retumbo),
+				chillido = loopSound(BOB.SOUNDS.Chillido),
+				respiracion = loopSound(BOB.SOUNDS.Respiracion),
+				nextBlink = now() + 2.5,
+			}
 		end
-	end
 
-	bob = nil
-	nextBobAt = now() + randomBetween(BOB.COOLDOWN)
-
-	local function updateBobAudio(s)
-		local a = bobAudio
-		if not a or a.stopping then
-			return
-		end
-		local c = if s.fading then 0 else s.closeness
-		a.cutoffT = if s.watched then 7000 else 700 + c * 900
-		a.droneT = 0.25 + c * 0.55
-		a.whineFreqT = 1700 + c * 1700
-		a.whineT = if s.watched then 0.015 else 0.02 + 0.07 * c * c
-		a.breathT = if c > 0.5 then (c - 0.5) * 0.9 else 0
-		local t = now()
-		-- parpadeos húmedos, más seguidos cuanto más cerca
-		if t >= a.nextBlink then
-			playSound(BOB.SOUNDS.Parpadeo, a.master * (0.5 + c * 0.6) * lowpassGain(600, a.cutoff), 1)
-			a.nextBlink = t + (3.5 - c * 2.7) * (0.7 + math.random() * 0.6)
-		end
-		-- latidos cuando ya está muy cerca y no lo mirás
-		if not s.watched and c > 0.55 then
-			if t - s.lastBeat > 1.1 - c * 0.6 then
-				s.lastBeat = t
-				playSound(BOB.SOUNDS.Latido, 0.3 + c * 0.6, 1)
+		function stopBobAudio()
+			if bobAudio and not bobAudio.stopping then
+				bobAudio.stopping = true
+				bobAudio.stopAt = now()
 			end
 		end
-	end
 
-	local function isWatchingBob(): boolean
-		-- mirando hacia atrás (S) y con el giro casi terminado
-		return math.abs(state.lookOffset - math.pi) < 0.35
-	end
-
-	local function spawnBob(): boolean
-		if state.x - BOB.START_DISTANCE < 1.5 then
-			return false -- no hay pasillo atrás
+		-- Cada cuadro: lleva los valores hacia su objetivo y los aplica a los sonidos
+		function applyBobAudio(dt: number)
+			local a = bobAudio
+			if not a then
+				return
+			end
+			local masterTarget = if a.stopping then 0 elseif now() >= a.started + 1.2 then 0.55 else 0
+			a.master = approach(a.master, masterTarget, if a.stopping then 0.15 else 0.8, dt)
+			a.cutoff = approach(a.cutoff, a.cutoffT, 0.1, dt)
+			a.drone = approach(a.drone, a.droneT, 0.2, dt)
+			a.whineFreq = approach(a.whineFreq, a.whineFreqT, 0.3, dt)
+			a.whine = approach(a.whine, a.whineT, 0.2, dt)
+			a.breath = approach(a.breath, a.breathT, 0.3, dt)
+			a.retumbo.Volume = a.master * a.drone / 0.45 * lowpassGain(48, a.cutoff)
+			a.chillido.Volume = a.master * a.whine / 0.5 * lowpassGain(a.whineFreq, a.cutoff)
+			a.chillido.PlaybackSpeed = a.whineFreq / 1700
+			a.respiracion.Volume = a.master * a.breath / 1.279 * lowpassGain(800, a.cutoff)
+			if a.stopping and now() > a.stopAt + 1 then
+				destroyBobAudio()
+			end
 		end
-		bob = { dist = BOB.START_DISTANCE, alpha = 1, fading = false, closeness = 0, watched = false, lastBeat = 0 }
-		startBobAudio()
-		return true
-	end
 
-	local function removeBob()
-		stopBobAudio()
 		bob = nil
-		nextBobAt = now() + randomBetween(BOB.COOLDOWN) * (1 - getTension() * 0.4)
-	end
+		nextBobAt = now() + randomBetween(BOB.COOLDOWN)
 
-
-	function updateBob(dt: number)
-		-- Modo de prueba: workspace:SetAttribute("PruebaBob", true) -> aparece ya
-		if workspace:GetAttribute("PruebaBob") then
-			workspace:SetAttribute("PruebaBob", nil)
-			if not bob then
-				spawnBob()
+		local function updateBobAudio(s)
+			local a = bobAudio
+			if not a or a.stopping then
+				return
 			end
-		end
-		local t = now()
-		if not bob then
-			if state.step >= BOB.MIN_STEPS and t >= nextBobAt and not calmZone() then
-				if not spawnBob() then
-					nextBobAt = t + 2
+			local c = if s.fading then 0 else s.closeness
+			a.cutoffT = if s.watched then 7000 else 700 + c * 900
+			a.droneT = 0.25 + c * 0.55
+			a.whineFreqT = 1700 + c * 1700
+			a.whineT = if s.watched then 0.015 else 0.02 + 0.07 * c * c
+			a.breathT = if c > 0.5 then (c - 0.5) * 0.9 else 0
+			local t = now()
+			-- parpadeos húmedos, más seguidos cuanto más cerca
+			if t >= a.nextBlink then
+				playSound(BOB.SOUNDS.Parpadeo, a.master * (0.5 + c * 0.6) * lowpassGain(600, a.cutoff), 1)
+				a.nextBlink = t + (3.5 - c * 2.7) * (0.7 + math.random() * 0.6)
+			end
+			-- latidos cuando ya está muy cerca y no lo mirás
+			if not s.watched and c > 0.55 then
+				if t - s.lastBeat > 1.1 - c * 0.6 then
+					s.lastBeat = t
+					playSound(BOB.SOUNDS.Latido, 0.3 + c * 0.6, 1)
 				end
 			end
-			return
 		end
-		local s = bob
-		if s.fading then
-			s.alpha -= dt / BOB.FADE_OUT
-			if s.alpha <= 0 then
-				removeBob()
+
+		local function isWatchingBob(): boolean
+			-- mirando hacia atrás (S) y con el giro casi terminado
+			return math.abs(state.lookOffset - math.pi) < 0.35
+		end
+
+		local function spawnBob(): boolean
+			if state.x - BOB.START_DISTANCE < 1.5 then
+				return false -- no hay pasillo atrás
+			end
+			bob = { dist = BOB.START_DISTANCE, alpha = 1, fading = false, closeness = 0, watched = false, lastBeat = 0 }
+			startBobAudio()
+			return true
+		end
+
+		local function removeBob()
+			stopBobAudio()
+			bob = nil
+			nextBobAt = now() + randomBetween(BOB.COOLDOWN) * (1 - getTension() * 0.4)
+		end
+
+
+		function updateBob(dt: number)
+			-- Modo de prueba: workspace:SetAttribute("PruebaBob", true) -> aparece ya
+			if workspace:GetAttribute("PruebaBob") then
+				workspace:SetAttribute("PruebaBob", nil)
+				if not bob then
+					spawnBob()
+				end
+			end
+			local t = now()
+			if not bob then
+				if state.step >= BOB.MIN_STEPS and t >= nextBobAt and not calmZone() then
+					if not spawnBob() then
+						nextBobAt = t + 2
+					end
+				end
+				return
+			end
+			local s = bob
+			if s.fading then
+				s.alpha -= dt / BOB.FADE_OUT
+				if s.alpha <= 0 then
+					removeBob()
+					return
+				end
+				updateBobAudio(s)
+				return
+			end
+			s.watched = isWatchingBob()
+			local lit = flashlight.on and flashlight.intensity > 0.5
+			if s.watched and lit then
+				s.fading = true
+				playSound(BOB.SOUNDS.Desaparecer, 1, 1)
+				return
+			end
+			if not s.watched then
+				s.dist -= (BOB.SPEED + getTension() * 0.12) * dt
+			end
+			s.closeness = math.clamp(1 - (s.dist - BOB.KILL_DISTANCE) / (BOB.START_DISTANCE - BOB.KILL_DISTANCE), 0, 1)
+			if s.dist <= BOB.KILL_DISTANCE then
+				killPlayer("ojo")
 				return
 			end
 			updateBobAudio(s)
-			return
 		end
-		s.watched = isWatchingBob()
-		local lit = flashlight.on and flashlight.intensity > 0.5
-		if s.watched and lit then
-			s.fading = true
-			playSound(BOB.SOUNDS.Desaparecer, 1, 1)
-			return
-		end
-		if not s.watched then
-			s.dist -= (BOB.SPEED + getTension() * 0.12) * dt
-		end
-		s.closeness = math.clamp(1 - (s.dist - BOB.KILL_DISTANCE) / (BOB.START_DISTANCE - BOB.KILL_DISTANCE), 0, 1)
-		if s.dist <= BOB.KILL_DISTANCE then
-			killPlayer("ojo")
-			return
-		end
-		updateBobAudio(s)
-	end
 
-	function updateBobVisual()
-		local s = bob
-		if not s then
-			bobPart.Parent = nil
-			bobVignette.Visible = false
-			return
-		end
-		local camPos = camera.CFrame.Position
-		local pos = Vector3.new((state.x - s.dist) * C, Config.EYE_HEIGHT + state.bob, state.y * C)
-		bobPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
-		bobPart.Parent = workspace
-		-- brilla un poco en la oscuridad: la niebla lo oscurece menos que al resto
-		local fogCells = Lighting.FogEnd / C
-		local darkness = math.min(0.85, (s.dist / fogCells) * 0.6)
-		local shade = Color3.new(1 - darkness, 1 - darkness, 1 - darkness)
-		local base = bobFrameOffset(bobFrameIndex(1))
-		for i, img in bobStrips do
-			img.ImageRectOffset = base + Vector2.new((i - 1) * stripW, 0)
-			img.ImageColor3 = shade
-			img.Visible = not s.fading or math.random() <= s.alpha -- se deshace en tiras
-		end
-		-- viñeta roja que late cuando se acerca y no lo mirás
-		if s.fading or s.watched or s.closeness < 0.35 then
-			bobVignette.Visible = false
-		else
-			local d = (s.closeness - 0.35) / 0.65
-			local beat = 0.6 + 0.4 * math.sin(now() * 1000 / 140)
-			bobVignette.Visible = true
-			bobVignette.ImageTransparency = 1 - 0.6 * d * beat
-		end
-	end
-end -- Bob
-
--- ─────────────────────────────────────────────────────────────
--- ENTIDADES DE LOS HUECOS (la Muñeca; después Boba)
--- De vez en cuando aparece una entidad en un hueco unos pasos adelante.
---  - Mirarla sin luz por mucho tiempo, o quedarse quieto al lado de su hueco,
---    hace que te atrape.
---  - Para evitarla: volver la vista al pasillo y seguir caminando.
---  - Con la linterna prendida, mirarla la deshace en tiras.
--- Cada tipo tiene su imagen, su sonido de tensión y su susto. Los sonidos
--- salen del hueco (izquierda o derecha) como en la web.
--- ─────────────────────────────────────────────────────────────
--- (lo que se usa fuera de este bloque)
-local ENT, entity, nextEntityAt, destroyEntityAudio, applyEntityAudio, updateEntities
-local updateEntityVisual
-do
-	ENT = Config.ENTITY
-	entity = nil
-	nextEntityAt = now() + randomBetween(ENT.COOLDOWN)
-
-	-- La tarjeta de la imagen, partida en tiras (para el "glitch" y el deshacerse)
-	local entPart = Instance.new("Part")
-	entPart.Name = "Entidad"
-	entPart.Anchored = true
-	entPart.CanCollide = false
-	entPart.CanQuery = false
-	entPart.CanTouch = false
-	entPart.CastShadow = false
-	entPart.Transparency = 1
-	local entGui = Instance.new("SurfaceGui")
-	entGui.Face = Enum.NormalId.Front
-	entGui.LightInfluence = 0
-	entGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-	entGui.Parent = entPart
-	local entStrips = {}
-	for i = 0, ENT.STRIPS - 1 do
-		local img = Instance.new("ImageLabel")
-		img.BackgroundTransparency = 1
-		img.BorderSizePixel = 0
-		img.Size = UDim2.fromScale(1 / ENT.STRIPS, 1)
-		img.Position = UDim2.fromScale(i / ENT.STRIPS, 0)
-		img.Parent = entGui
-		entStrips[i + 1] = img
-	end
-	-- De dónde salen sus sonidos (un punto en el hueco)
-	local entSoundPart = Instance.new("Part")
-	entSoundPart.Name = "SonidoEntidad"
-	entSoundPart.Anchored = true
-	entSoundPart.CanCollide = false
-	entSoundPart.CanQuery = false
-	entSoundPart.CanTouch = false
-	entSoundPart.Transparency = 1
-	entSoundPart.Size = Vector3.new(0.2, 0.2, 0.2)
-	entSoundPart.Parent = workspace
-
-	-- Viñeta roja y estática cuando hay peligro
-	local entVignette = Instance.new("ImageLabel")
-	entVignette.BackgroundTransparency = 1
-	entVignette.Image = Config.IMAGES.Vineta
-	entVignette.ImageColor3 = Color3.fromRGB(120, 0, 0)
-	entVignette.Size = UDim2.fromScale(1, 1)
-	entVignette.ZIndex = 0
-	entVignette.Visible = false
-	entVignette.Parent = view
-	local entStatic = {}
-	for i = 1, 14 do
-		local l = frame(view, Color3.new(1, 1, 1), 1)
-		l.Size = UDim2.new(1, 0, 0, 1)
-		l.ZIndex = 0
-		l.Visible = false
-		entStatic[i] = l
-	end
-
-	local function entityLook(e)
-		return e.def.looks[e.def.look]
-	end
-
-	-- ── Sonido de la entidad ──
-	-- Todo sale de entSoundPart; con un alcance enorme no baja con la distancia,
-	-- solo se ubica a izquierda o derecha (como el panner de la web).
-	local entAudio = nil
-
-	local function entSound(id: string, looped: boolean): Sound
-		local s = Instance.new("Sound")
-		s.SoundId = id
-		s.Looped = looped
-		s.Volume = 0
-		s.RollOffMode = Enum.RollOffMode.Inverse
-		s.RollOffMinDistance = 10000
-		s.RollOffMaxDistance = 10001
-		s.Parent = entSoundPart
-		return s
-	end
-
-	local function entOneShot(id: string, volume: number, speed: number)
-		local s = entSound(id, false)
-		s.Volume = volume
-		s.PlaybackSpeed = speed
-		s:Play()
-		s.Ended:Once(function()
-			s:Destroy()
-		end)
-		task.delay(6, function()
-			if s.Parent then
-				s:Destroy()
+		function updateBobVisual()
+			local s = bob
+			if not s then
+				bobPart.Parent = nil
+				bobVignette.Visible = false
+				return
 			end
-		end)
-	end
+			local camPos = camera.CFrame.Position
+			local pos = Vector3.new((state.x - s.dist) * C, Config.EYE_HEIGHT + state.bob, state.y * C)
+			bobPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+			bobPart.Parent = workspace
+			-- brilla un poco en la oscuridad: la niebla lo oscurece menos que al resto
+			local fogCells = Lighting.FogEnd / C
+			local darkness = math.min(0.85, (s.dist / fogCells) * 0.6)
+			local shade = Color3.new(1 - darkness, 1 - darkness, 1 - darkness)
+			local base = bobFrameOffset(bobFrameIndex(1))
+			for i, img in bobStrips do
+				img.ImageRectOffset = base + Vector2.new((i - 1) * stripW, 0)
+				img.ImageColor3 = shade
+				img.Visible = not s.fading or math.random() <= s.alpha -- se deshace en tiras
+			end
+			-- viñeta roja que late cuando se acerca y no lo mirás
+			if s.fading or s.watched or s.closeness < 0.35 then
+				bobVignette.Visible = false
+			else
+				local d = (s.closeness - 0.35) / 0.65
+				local beat = 0.6 + 0.4 * math.sin(now() * 1000 / 140)
+				bobVignette.Visible = true
+				bobVignette.ImageTransparency = 1 - 0.6 * d * beat
+			end
+		end
+	end -- Bob
 
-	function destroyEntityAudio()
-		if not entAudio then
-			return
-		end
-		for _, loop in entAudio.loops do
-			loop:Destroy()
-		end
-		entAudio = nil
-	end
+	-- ─────────────────────────────────────────────────────────────
+	-- ENTIDADES DE LOS HUECOS (la Muñeca; después Boba)
+	-- De vez en cuando aparece una entidad en un hueco unos pasos adelante.
+	--  - Mirarla sin luz por mucho tiempo, o quedarse quieto al lado de su hueco,
+	--    hace que te atrape.
+	--  - Para evitarla: volver la vista al pasillo y seguir caminando.
+	--  - Con la linterna prendida, mirarla la deshace en tiras.
+	-- Cada tipo tiene su imagen, su sonido de tensión y su susto. Los sonidos
+	-- salen del hueco (izquierda o derecha) como en la web.
+	-- ─────────────────────────────────────────────────────────────
+	-- (lo que se usa fuera de este bloque)
+	local ENT, entity, nextEntityAt, destroyEntityAudio, applyEntityAudio, updateEntities
+	local updateEntityVisual
+	do
+		ENT = Config.ENTITY
+		entity = nil
+		nextEntityAt = now() + randomBetween(ENT.COOLDOWN)
 
-	-- Cada capa en bucle: { vol, volT, rate, rateT, base }; el volumen final es
-	-- master * vol (ya dividido por lo que se amplificó al grabarlo)
-	local function startEntityAudio(e)
-		destroyEntityAudio()
-		local snd = e.def.sounds
-		entAudio = {
-			typeId = e.typeId,
-			stopping = false,
-			stopAt = 0,
-			master = 0,
-			masterT = 0,
-			loops = {},
-			layers = {},
-		}
-		local function layer(name: string, id: string, rate: number)
-			local sound = entSound(id, true)
-			sound:Play()
-			entAudio.loops[name] = sound
-			entAudio.layers[name] = { vol = 0, volT = 0, rate = rate, rateT = rate, base = rate }
+		-- La tarjeta de la imagen, partida en tiras (para el "glitch" y el deshacerse)
+		local entPart = Instance.new("Part")
+		entPart.Name = "Entidad"
+		entPart.Anchored = true
+		entPart.CanCollide = false
+		entPart.CanQuery = false
+		entPart.CanTouch = false
+		entPart.CastShadow = false
+		entPart.Transparency = 1
+		local entGui = Instance.new("SurfaceGui")
+		entGui.Face = Enum.NormalId.Front
+		entGui.LightInfluence = 0
+		entGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		entGui.Parent = entPart
+		local entStrips = {}
+		for i = 0, ENT.STRIPS - 1 do
+			local img = Instance.new("ImageLabel")
+			img.BackgroundTransparency = 1
+			img.BorderSizePixel = 0
+			img.Size = UDim2.fromScale(1 / ENT.STRIPS, 1)
+			img.Position = UDim2.fromScale(i / ENT.STRIPS, 0)
+			img.Parent = entGui
+			entStrips[i + 1] = img
 		end
-		if e.typeId == "muneca" then
-			layer("chatter", snd.Castaneteo, 18)
-			layer("ring", snd.Pitido, 1)
-			entAudio.noteIndex = 0
-			entAudio.nextNote = 0
-			entAudio.nextGiggle = now() + 1.5 + math.random() * 2.5
-		elseif e.typeId == "sombra" then
-			layer("breath", snd.Respiracion, 1)
-			layer("rumble", snd.Retumbo, 1)
-			layer("rattle", snd.Estertor, 24)
-			layer("cluster", snd.Acorde, 1)
-			entAudio.layers.rumble.volT = 0.55 / 0.45
-			entAudio.cycleStart = now()
-		end
-	end
+		-- De dónde salen sus sonidos (un punto en el hueco)
+		local entSoundPart = Instance.new("Part")
+		entSoundPart.Name = "SonidoEntidad"
+		entSoundPart.Anchored = true
+		entSoundPart.CanCollide = false
+		entSoundPart.CanQuery = false
+		entSoundPart.CanTouch = false
+		entSoundPart.Transparency = 1
+		entSoundPart.Size = Vector3.new(0.2, 0.2, 0.2)
+		entSoundPart.Parent = workspace
 
-	local function stopEntityAudio()
-		if entAudio and not entAudio.stopping then
-			entAudio.stopping = true
-			entAudio.stopAt = now()
+		-- Viñeta roja y estática cuando hay peligro
+		local entVignette = Instance.new("ImageLabel")
+		entVignette.BackgroundTransparency = 1
+		entVignette.Image = Config.IMAGES.Vineta
+		entVignette.ImageColor3 = Color3.fromRGB(120, 0, 0)
+		entVignette.Size = UDim2.fromScale(1, 1)
+		entVignette.ZIndex = 0
+		entVignette.Visible = false
+		entVignette.Parent = view
+		local entStatic = {}
+		for i = 1, 14 do
+			local l = frame(view, Color3.new(1, 1, 1), 1)
+			l.Size = UDim2.new(1, 0, 0, 1)
+			l.ZIndex = 0
+			l.Visible = false
+			entStatic[i] = l
 		end
-	end
 
-	local function midiToFreq(m: number): number
-		return 440 * 2 ^ ((m - 69) / 12)
-	end
+		local function entityLook(e)
+			return e.def.looks[e.def.look]
+		end
 
-	-- presenceMuneca.update de la web
-	local function updateMunecaAudio(e, a, d: number, t: number)
-		-- caja de música: cada vez más lenta y desafinada con el peligro
-		if t >= a.nextNote then
-			local melody = e.def.melody
-			local midi = melody[a.noteIndex % #melody + 1]
-			local detune = (math.random() - 0.5) * (0.4 + d * 1.6)
-			local freq = midiToFreq(midi + detune) * (1 - d * 0.08)
-			entOneShot(e.def.sounds.Nota, a.master * 0.5, freq / 440)
-			a.noteIndex += 1
-			a.nextNote = t + (0.34 + d * 0.42) * (0.9 + math.random() * 0.3)
-		end
-		-- risitas al azar, más seguidas y más agudas con el peligro
-		if t >= a.nextGiggle then
-			local list = e.def.sounds.Risitas
-			entOneShot(list[math.random(1, #list)], a.master * 0.9 * (0.16 + d * 0.2) / 0.5, 1 + d * 0.25)
-			a.nextGiggle = t + (2.2 + math.random() * 4) * (1 - d * 0.7)
-		end
-		a.layers.chatter.volT = if d > 0.25 then 0.25 * d else 0
-		a.layers.chatter.rateT = 18 + d * 14
-		a.layers.ring.volT = 0.03 * d * d / 0.45
-	end
+		-- ── Sonido de la entidad ──
+		-- Todo sale de entSoundPart; con un alcance enorme no baja con la distancia,
+		-- solo se ubica a izquierda o derecha (como el panner de la web).
+		local entAudio = nil
 
-	-- presenceSombra.update de la web (Boba)
-	local function updateSombraAudio(e, a, d: number, t: number)
-		-- la respiración se acelera con el peligro
-		local speed = 1 + d * 1.3
-		local inhale = 1.6 / speed
-		local exhale = 2.2 / speed
-		local phase = t - a.cycleStart
-		if phase > inhale + exhale then
-			a.cycleStart = t
-			phase = 0
+		local function entSound(id: string, looped: boolean): Sound
+			local s = Instance.new("Sound")
+			s.SoundId = id
+			s.Looped = looped
+			s.Volume = 0
+			s.RollOffMode = Enum.RollOffMode.Inverse
+			s.RollOffMinDistance = 10000
+			s.RollOffMaxDistance = 10001
+			s.Parent = entSoundPart
+			return s
 		end
-		local exhaling = phase >= inhale
-		local level
-		if not exhaling then
-			level = math.sin(phase / inhale * math.pi) * 0.55
-		else
-			level = math.sin((phase - inhale) / exhale * math.pi) * 0.85
-		end
-		a.layers.breath.volT = level * (0.7 + d * 0.6) / 1.961
-		-- estertor al exhalar (y siempre que el peligro es alto)
-		local rattling = (exhaling and d > 0.1) or d > 0.6
-		a.layers.rattle.volT = (if rattling then 0.12 + d * 0.35 else 0) / 1.758
-		a.layers.rattle.rateT = 18 + math.random() * 14
-		a.layers.cluster.volT = 0.25 * d / 0.292
-	end
 
-	-- updateEntityAudio de la web
-	local function updateEntityAudio(e)
-		local a = entAudio
-		if not a or a.stopping then
-			return
-		end
-		local near = math.max(0, 1 - math.abs(e.cellX + 0.5 - state.x) / 7)
-		a.masterT = 0.34 * near * near * math.max(0, e.alpha)
-		local d = e.danger
-		local t = now()
-		if a.typeId == "muneca" then
-			updateMunecaAudio(e, a, d, t)
-		elseif a.typeId == "sombra" then
-			updateSombraAudio(e, a, d, t)
-		end
-		-- latidos (comunes a todas): se aceleran con el peligro
-		if d > 0.12 and t - e.lastBeat > 1.0 - d * 0.6 then
-			e.lastBeat = t
-			playSound(BOB.SOUNDS.Latido, 0.4 + d * 0.6, 1)
-		end
-	end
-
-	function applyEntityAudio(dt: number)
-		local a = entAudio
-		if not a then
-			return
-		end
-		local target = if a.stopping then 0 else a.masterT
-		a.master = approach(a.master, target, if a.stopping then 0.12 else 0.1, dt)
-		for name, l in a.layers do
-			l.vol = approach(l.vol, l.volT, 0.08, dt)
-			l.rate = approach(l.rate, l.rateT, 0.05, dt)
-			a.loops[name].Volume = a.master * l.vol
-			a.loops[name].PlaybackSpeed = l.rate / l.base
-		end
-		if a.stopping and now() > a.stopAt + 0.8 then
-			destroyEntityAudio()
-		end
-	end
-
-	local function entitySideAngle(e): number
-		return if e.row < CY then LOOK_KEYS[Enum.KeyCode.A].angle else LOOK_KEYS[Enum.KeyCode.D].angle
-	end
-
-	local function spawnEntity(forcedType: string?): boolean
-		local px = math.floor(state.x)
-		local candidates = {}
-		for cx = px + 2, px + 7 do
-			if Corridor.isNicheColumn(cx) then
-				local taken = false
-				for _, it in items do
-					if not it.picked and it.cellX == cx then
-						taken = true
-					end
+		local function entOneShot(id: string, volume: number, speed: number)
+			local s = entSound(id, false)
+			s.Volume = volume
+			s.PlaybackSpeed = speed
+			s:Play()
+			s.Ended:Once(function()
+				s:Destroy()
+			end)
+			task.delay(6, function()
+				if s.Parent then
+					s:Destroy()
 				end
-				if not taken then
-					for _, row in { CY - 1, CY + 1 } do
-						if Corridor.tileAt(cx, row) ~= "#" then
-							table.insert(candidates, { cx = cx, row = row })
+			end)
+		end
+
+		function destroyEntityAudio()
+			if not entAudio then
+				return
+			end
+			for _, loop in entAudio.loops do
+				loop:Destroy()
+			end
+			entAudio = nil
+		end
+
+		-- Cada capa en bucle: { vol, volT, rate, rateT, base }; el volumen final es
+		-- master * vol (ya dividido por lo que se amplificó al grabarlo)
+		local function startEntityAudio(e)
+			destroyEntityAudio()
+			local snd = e.def.sounds
+			entAudio = {
+				typeId = e.typeId,
+				stopping = false,
+				stopAt = 0,
+				master = 0,
+				masterT = 0,
+				loops = {},
+				layers = {},
+			}
+			local function layer(name: string, id: string, rate: number)
+				local sound = entSound(id, true)
+				sound:Play()
+				entAudio.loops[name] = sound
+				entAudio.layers[name] = { vol = 0, volT = 0, rate = rate, rateT = rate, base = rate }
+			end
+			if e.typeId == "muneca" then
+				layer("chatter", snd.Castaneteo, 18)
+				layer("ring", snd.Pitido, 1)
+				entAudio.noteIndex = 0
+				entAudio.nextNote = 0
+				entAudio.nextGiggle = now() + 1.5 + math.random() * 2.5
+			elseif e.typeId == "sombra" then
+				layer("breath", snd.Respiracion, 1)
+				layer("rumble", snd.Retumbo, 1)
+				layer("rattle", snd.Estertor, 24)
+				layer("cluster", snd.Acorde, 1)
+				entAudio.layers.rumble.volT = 0.55 / 0.45
+				entAudio.cycleStart = now()
+			end
+		end
+
+		local function stopEntityAudio()
+			if entAudio and not entAudio.stopping then
+				entAudio.stopping = true
+				entAudio.stopAt = now()
+			end
+		end
+
+		local function midiToFreq(m: number): number
+			return 440 * 2 ^ ((m - 69) / 12)
+		end
+
+		-- presenceMuneca.update de la web
+		local function updateMunecaAudio(e, a, d: number, t: number)
+			-- caja de música: cada vez más lenta y desafinada con el peligro
+			if t >= a.nextNote then
+				local melody = e.def.melody
+				local midi = melody[a.noteIndex % #melody + 1]
+				local detune = (math.random() - 0.5) * (0.4 + d * 1.6)
+				local freq = midiToFreq(midi + detune) * (1 - d * 0.08)
+				entOneShot(e.def.sounds.Nota, a.master * 0.5, freq / 440)
+				a.noteIndex += 1
+				a.nextNote = t + (0.34 + d * 0.42) * (0.9 + math.random() * 0.3)
+			end
+			-- risitas al azar, más seguidas y más agudas con el peligro
+			if t >= a.nextGiggle then
+				local list = e.def.sounds.Risitas
+				entOneShot(list[math.random(1, #list)], a.master * 0.9 * (0.16 + d * 0.2) / 0.5, 1 + d * 0.25)
+				a.nextGiggle = t + (2.2 + math.random() * 4) * (1 - d * 0.7)
+			end
+			a.layers.chatter.volT = if d > 0.25 then 0.25 * d else 0
+			a.layers.chatter.rateT = 18 + d * 14
+			a.layers.ring.volT = 0.03 * d * d / 0.45
+		end
+
+		-- presenceSombra.update de la web (Boba)
+		local function updateSombraAudio(e, a, d: number, t: number)
+			-- la respiración se acelera con el peligro
+			local speed = 1 + d * 1.3
+			local inhale = 1.6 / speed
+			local exhale = 2.2 / speed
+			local phase = t - a.cycleStart
+			if phase > inhale + exhale then
+				a.cycleStart = t
+				phase = 0
+			end
+			local exhaling = phase >= inhale
+			local level
+			if not exhaling then
+				level = math.sin(phase / inhale * math.pi) * 0.55
+			else
+				level = math.sin((phase - inhale) / exhale * math.pi) * 0.85
+			end
+			a.layers.breath.volT = level * (0.7 + d * 0.6) / 1.961
+			-- estertor al exhalar (y siempre que el peligro es alto)
+			local rattling = (exhaling and d > 0.1) or d > 0.6
+			a.layers.rattle.volT = (if rattling then 0.12 + d * 0.35 else 0) / 1.758
+			a.layers.rattle.rateT = 18 + math.random() * 14
+			a.layers.cluster.volT = 0.25 * d / 0.292
+		end
+
+		-- updateEntityAudio de la web
+		local function updateEntityAudio(e)
+			local a = entAudio
+			if not a or a.stopping then
+				return
+			end
+			local near = math.max(0, 1 - math.abs(e.cellX + 0.5 - state.x) / 7)
+			a.masterT = 0.34 * near * near * math.max(0, e.alpha)
+			local d = e.danger
+			local t = now()
+			if a.typeId == "muneca" then
+				updateMunecaAudio(e, a, d, t)
+			elseif a.typeId == "sombra" then
+				updateSombraAudio(e, a, d, t)
+			end
+			-- latidos (comunes a todas): se aceleran con el peligro
+			if d > 0.12 and t - e.lastBeat > 1.0 - d * 0.6 then
+				e.lastBeat = t
+				playSound(BOB.SOUNDS.Latido, 0.4 + d * 0.6, 1)
+			end
+		end
+
+		function applyEntityAudio(dt: number)
+			local a = entAudio
+			if not a then
+				return
+			end
+			local target = if a.stopping then 0 else a.masterT
+			a.master = approach(a.master, target, if a.stopping then 0.12 else 0.1, dt)
+			for name, l in a.layers do
+				l.vol = approach(l.vol, l.volT, 0.08, dt)
+				l.rate = approach(l.rate, l.rateT, 0.05, dt)
+				a.loops[name].Volume = a.master * l.vol
+				a.loops[name].PlaybackSpeed = l.rate / l.base
+			end
+			if a.stopping and now() > a.stopAt + 0.8 then
+				destroyEntityAudio()
+			end
+		end
+
+		local function entitySideAngle(e): number
+			return if e.row < CY then LOOK_KEYS[Enum.KeyCode.A].angle else LOOK_KEYS[Enum.KeyCode.D].angle
+		end
+
+		local function spawnEntity(forcedType: string?): boolean
+			local px = math.floor(state.x)
+			local candidates = {}
+			for cx = px + 2, px + 7 do
+				if Corridor.isNicheColumn(cx) then
+					local taken = false
+					for _, it in items do
+						if not it.picked and it.cellX == cx then
+							taken = true
+						end
+					end
+					if not taken then
+						for _, row in { CY - 1, CY + 1 } do
+							if Corridor.tileAt(cx, row) ~= "#" then
+								table.insert(candidates, { cx = cx, row = row })
+							end
 						end
 					end
 				end
 			end
-		end
-		if #candidates == 0 then
-			return false
-		end
-		local spot = candidates[math.random(1, #candidates)]
-		local typeId = forcedType or Config.ENTITY_POOL[math.random(1, #Config.ENTITY_POOL)]
-		local def = Config.ENTITY_TYPES[typeId]
-		entity = {
-			typeId = typeId,
-			def = def,
-			cellX = spot.cx,
-			row = spot.row,
-			alpha = 1, -- solo baja al deshacerse (cuántas tiras quedan), nunca su opacidad
-			fading = false,
-			gaze = 0,
-			linger = 0,
-			danger = 0,
-			lastBeat = 0,
-		}
-		local look = entityLook(entity)
-		local sw, sh = def.sprite.w, def.sprite.h
-		entGui.CanvasSize = Vector2.new(sw, sh)
-		for _, img in entStrips do
-			img.Image = look.image
-			img.ImageRectSize = Vector2.new(sw / ENT.STRIPS, sh)
-		end
-		local h = def.height * Config.WALL_HEIGHT
-		entPart.Size = Vector3.new(h * sw / sh, h, 0.05)
-		entSoundPart.Position = Vector3.new((spot.cx + 0.5) * C, Config.EYE_HEIGHT, (spot.row + 0.5) * C)
-		-- modo de prueba: dónde apareció (columna y lado)
-		workspace:SetAttribute("PruebaEntidadEn", string.format("%d %s", spot.cx, if spot.row < CY then "A" else "D"))
-		startEntityAudio(entity)
-		playSfx("entidadCrujido")
-		return true
-	end
-
-	local function removeEntity()
-		stopEntityAudio()
-		entity = nil
-		nextEntityAt = now() + randomBetween(ENT.COOLDOWN) * (1 - getTension() * 0.5)
-	end
-
-	function updateEntities(dt: number)
-		-- Modo de prueba: workspace:SetAttribute("PruebaEntidad", "muneca") -> aparece ya
-		-- workspace:SetAttribute("PruebaMuneca", "clara") -> cambia la foto de la Muñeca
-		local munecaLook = workspace:GetAttribute("PruebaMuneca")
-		if typeof(munecaLook) == "string" then
-			workspace:SetAttribute("PruebaMuneca", nil)
-			local def = Config.ENTITY_TYPES.muneca
-			if def.looks[munecaLook] then
-				def.look = munecaLook
+			if #candidates == 0 then
+				return false
 			end
-		end
-		local forced = workspace:GetAttribute("PruebaEntidad")
-		if typeof(forced) == "string" then
-			workspace:SetAttribute("PruebaEntidad", nil)
-			if Config.ENTITY_TYPES[forced] then
-				if entity then
-					destroyEntityAudio()
-					entity = nil
-				end
-				spawnEntity(forced)
+			local spot = candidates[math.random(1, #candidates)]
+			local typeId = forcedType or Config.ENTITY_POOL[math.random(1, #Config.ENTITY_POOL)]
+			local def = Config.ENTITY_TYPES[typeId]
+			entity = {
+				typeId = typeId,
+				def = def,
+				cellX = spot.cx,
+				row = spot.row,
+				alpha = 1, -- solo baja al deshacerse (cuántas tiras quedan), nunca su opacidad
+				fading = false,
+				gaze = 0,
+				linger = 0,
+				danger = 0,
+				lastBeat = 0,
+			}
+			local look = entityLook(entity)
+			local sw, sh = def.sprite.w, def.sprite.h
+			entGui.CanvasSize = Vector2.new(sw, sh)
+			for _, img in entStrips do
+				img.Image = look.image
+				img.ImageRectSize = Vector2.new(sw / ENT.STRIPS, sh)
 			end
+			local h = def.height * Config.WALL_HEIGHT
+			entPart.Size = Vector3.new(h * sw / sh, h, 0.05)
+			entSoundPart.Position = Vector3.new((spot.cx + 0.5) * C, Config.EYE_HEIGHT, (spot.row + 0.5) * C)
+			-- modo de prueba: dónde apareció (columna y lado)
+			workspace:SetAttribute("PruebaEntidadEn", string.format("%d %s", spot.cx, if spot.row < CY then "A" else "D"))
+			startEntityAudio(entity)
+			playSfx("entidadCrujido")
+			return true
 		end
-		local t = now()
-		if not entity then
-			if state.step >= ENT.MIN_STEPS and t >= nextEntityAt and not state.move and not calmZone() then
-				if not spawnEntity() then
-					nextEntityAt = t + 1.5 -- no había hueco libre: probar en un rato
+
+		local function removeEntity()
+			stopEntityAudio()
+			entity = nil
+			nextEntityAt = now() + randomBetween(ENT.COOLDOWN) * (1 - getTension() * 0.5)
+		end
+
+		function updateEntities(dt: number)
+			-- Modo de prueba: workspace:SetAttribute("PruebaEntidad", "muneca") -> aparece ya
+			-- workspace:SetAttribute("PruebaMuneca", "clara") -> cambia la foto de la Muñeca
+			local munecaLook = workspace:GetAttribute("PruebaMuneca")
+			if typeof(munecaLook) == "string" then
+				workspace:SetAttribute("PruebaMuneca", nil)
+				local def = Config.ENTITY_TYPES.muneca
+				if def.looks[munecaLook] then
+					def.look = munecaLook
 				end
 			end
-			return
-		end
-		local e = entity
-		local px = math.floor(state.x)
-		if px > e.cellX + 2 then
-			removeEntity() -- quedó atrás
-			return
-		end
-		if e.fading then
-			e.alpha -= dt / ENT.FADE_OUT
-			e.danger = math.max(0, e.danger - dt * 2)
-			if e.alpha <= 0 then
-				removeEntity()
+			local forced = workspace:GetAttribute("PruebaEntidad")
+			if typeof(forced) == "string" then
+				workspace:SetAttribute("PruebaEntidad", nil)
+				if Config.ENTITY_TYPES[forced] then
+					if entity then
+						destroyEntityAudio()
+						entity = nil
+					end
+					spawnEntity(forced)
+				end
+			end
+			local t = now()
+			if not entity then
+				if state.step >= ENT.MIN_STEPS and t >= nextEntityAt and not state.move and not calmZone() then
+					if not spawnEntity() then
+						nextEntityAt = t + 1.5 -- no había hueco libre: probar en un rato
+					end
+				end
+				return
+			end
+			local e = entity
+			local px = math.floor(state.x)
+			if px > e.cellX + 2 then
+				removeEntity() -- quedó atrás
+				return
+			end
+			if e.fading then
+				e.alpha -= dt / ENT.FADE_OUT
+				e.danger = math.max(0, e.danger - dt * 2)
+				if e.alpha <= 0 then
+					removeEntity()
+					return
+				end
+				updateEntityAudio(e)
+				return
+			end
+			local adjacent = px == e.cellX and not state.move
+			local side = entitySideAngle(e)
+			local looking = adjacent and state.lookTarget == side and math.abs(state.lookOffset - side) < 0.35
+			local lit = flashlight.on and flashlight.intensity > 0.5
+			if looking and lit then
+				-- la luz la deshace
+				e.fading = true
+				e.gaze = 0
+				e.linger = 0
+				playSound(BOB.SOUNDS.Desaparecer, 1, 1)
+				return
+			end
+			e.gaze = if looking then e.gaze + dt else math.max(0, e.gaze - dt * 1.5)
+			e.linger = if adjacent then e.linger + dt else math.max(0, e.linger - dt * 2)
+			local tension = getTension()
+			local gazeLimit = ENT.GAZE_LIMIT - tension * 0.4
+			local lingerLimit = ENT.LINGER_LIMIT - tension * 1.0
+			e.danger = math.min(1, math.max(e.gaze / gazeLimit, e.linger / lingerLimit))
+			if e.gaze >= gazeLimit or e.linger >= lingerLimit then
+				killPlayer(e.typeId)
 				return
 			end
 			updateEntityAudio(e)
-			return
 		end
-		local adjacent = px == e.cellX and not state.move
-		local side = entitySideAngle(e)
-		local looking = adjacent and state.lookTarget == side and math.abs(state.lookOffset - side) < 0.35
-		local lit = flashlight.on and flashlight.intensity > 0.5
-		if looking and lit then
-			-- la luz la deshace
-			e.fading = true
-			e.gaze = 0
-			e.linger = 0
-			playSound(BOB.SOUNDS.Desaparecer, 1, 1)
-			return
-		end
-		e.gaze = if looking then e.gaze + dt else math.max(0, e.gaze - dt * 1.5)
-		e.linger = if adjacent then e.linger + dt else math.max(0, e.linger - dt * 2)
-		local tension = getTension()
-		local gazeLimit = ENT.GAZE_LIMIT - tension * 0.4
-		local lingerLimit = ENT.LINGER_LIMIT - tension * 1.0
-		e.danger = math.min(1, math.max(e.gaze / gazeLimit, e.linger / lingerLimit))
-		if e.gaze >= gazeLimit or e.linger >= lingerLimit then
-			killPlayer(e.typeId)
-			return
-		end
-		updateEntityAudio(e)
-	end
 
-	function updateEntityVisual()
-		local e = entity
-		local d = if e then e.danger else 0
-		-- viñeta roja que late y estática cuando hay peligro
-		if e and d > 0.05 then
-			local beat = 0.6 + 0.4 * math.sin(now() * 1000 / (120 - d * 60))
-			entVignette.Visible = true
-			entVignette.ImageTransparency = 1 - 0.55 * d * beat
-			local lines = math.floor(d * 14)
-			for i, l in entStatic do
-				l.Visible = i <= lines
-				if i <= lines then
-					l.Position = UDim2.fromOffset(0, math.random() * viewH)
-					l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 2)
-					l.BackgroundTransparency = 1 - math.random() * 0.08 * d
+		function updateEntityVisual()
+			local e = entity
+			local d = if e then e.danger else 0
+			-- viñeta roja que late y estática cuando hay peligro
+			if e and d > 0.05 then
+				local beat = 0.6 + 0.4 * math.sin(now() * 1000 / (120 - d * 60))
+				entVignette.Visible = true
+				entVignette.ImageTransparency = 1 - 0.55 * d * beat
+				local lines = math.floor(d * 14)
+				for i, l in entStatic do
+					l.Visible = i <= lines
+					if i <= lines then
+						l.Position = UDim2.fromOffset(0, math.random() * viewH)
+						l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 2)
+						l.BackgroundTransparency = 1 - math.random() * 0.08 * d
+					end
+				end
+			else
+				entVignette.Visible = false
+				for _, l in entStatic do
+					l.Visible = false
 				end
 			end
-		else
-			entVignette.Visible = false
-			for _, l in entStatic do
-				l.Visible = false
+			if not e then
+				entPart.Parent = nil
+				return
+			end
+			local camPos = camera.CFrame.Position
+			local h = e.def.height * Config.WALL_HEIGHT
+			local bottom = e.def.elevation * Config.WALL_HEIGHT + state.bob
+			local pos = Vector3.new((e.cellX + 0.5) * C, bottom + h / 2, (e.row + 0.5) * C)
+			entPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+			-- oscurecida por la niebla según qué tan lejos está (hacia donde mirás)
+			local yaw = state.angle + state.lookOffset
+			local rel = Vector2.new(e.cellX + 0.5 - state.x, e.row + 0.5 - state.y)
+			local forward = rel.X * math.cos(yaw) + rel.Y * math.sin(yaw)
+			local darkness = math.max(0, forward) / (Lighting.FogEnd / C)
+			if forward < 0.15 or darkness >= 1 then
+				entPart.Parent = nil
+				return
+			end
+			entPart.Parent = workspace
+			local level = math.round(darkness * 40) / 40
+			local shade = Color3.new(1 - level, 1 - level, 1 - level)
+			-- con peligro la imagen "se rompe" (tiras corridas)
+			local bandShift = if d > 0.2 and math.random() < d * 0.5 then (math.random() - 0.5) * d * 0.25 else 0
+			for i, img in entStrips do
+				local u = (i - 1) / ENT.STRIPS + bandShift
+				if d > 0.4 and math.random() < d * 0.08 then
+					u += (math.random() - 0.5) * 0.2
+				end
+				local visible = u >= 0 and u < 1 and (not e.fading or math.random() <= e.alpha)
+				img.Visible = visible
+				if visible then
+					img.ImageRectOffset = Vector2.new(math.floor(u * e.def.sprite.w), 0)
+					img.ImageColor3 = shade
+				end
 			end
 		end
-		if not e then
-			entPart.Parent = nil
-			return
-		end
-		local camPos = camera.CFrame.Position
-		local h = e.def.height * Config.WALL_HEIGHT
-		local bottom = e.def.elevation * Config.WALL_HEIGHT + state.bob
-		local pos = Vector3.new((e.cellX + 0.5) * C, bottom + h / 2, (e.row + 0.5) * C)
-		entPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
-		-- oscurecida por la niebla según qué tan lejos está (hacia donde mirás)
-		local yaw = state.angle + state.lookOffset
-		local rel = Vector2.new(e.cellX + 0.5 - state.x, e.row + 0.5 - state.y)
-		local forward = rel.X * math.cos(yaw) + rel.Y * math.sin(yaw)
-		local darkness = math.max(0, forward) / (Lighting.FogEnd / C)
-		if forward < 0.15 or darkness >= 1 then
-			entPart.Parent = nil
-			return
-		end
-		entPart.Parent = workspace
-		local level = math.round(darkness * 40) / 40
-		local shade = Color3.new(1 - level, 1 - level, 1 - level)
-		-- con peligro la imagen "se rompe" (tiras corridas)
-		local bandShift = if d > 0.2 and math.random() < d * 0.5 then (math.random() - 0.5) * d * 0.25 else 0
-		for i, img in entStrips do
-			local u = (i - 1) / ENT.STRIPS + bandShift
-			if d > 0.4 and math.random() < d * 0.08 then
-				u += (math.random() - 0.5) * 0.2
-			end
-			local visible = u >= 0 and u < 1 and (not e.fading or math.random() <= e.alpha)
-			img.Visible = visible
-			if visible then
-				img.ImageRectOffset = Vector2.new(math.floor(u * e.def.sprite.w), 0)
-				img.ImageColor3 = shade
-			end
-		end
-	end
-end -- entidades
+	end -- entidades
 
--- ─────────────────────────────────────────────────────────────
--- SONIDOS "PEGADOS" A UN LUGAR
--- Un sonido dentro de una pieza invisible: se oye a izquierda o derecha según
--- dónde esté, pero sin bajar con la distancia (como el panner de la web).
--- ─────────────────────────────────────────────────────────────
--- (lo que se usa fuera de este bloque)
-local soundPoint, pointSound, pointOneShot, leftEar, viewBasis
-do
-	function soundPoint(name: string): Part
+	-- ─────────────────────────────────────────────────────────────
+	-- SONIDOS "PEGADOS" A UN LUGAR
+	-- Un sonido dentro de una pieza invisible: se oye a izquierda o derecha según
+	-- dónde esté, pero sin bajar con la distancia (como el panner de la web).
+	-- ─────────────────────────────────────────────────────────────
+	-- (lo que se usa fuera de este bloque)
+	local soundPoint, pointSound, pointOneShot, leftEar, viewBasis
+	do
+		function soundPoint(name: string): Part
+			local part = Instance.new("Part")
+			part.Name = name
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CanTouch = false
+			part.Transparency = 1
+			part.Size = Vector3.new(0.2, 0.2, 0.2)
+			part.Parent = workspace
+			return part
+		end
+
+		function pointSound(parent: Instance, id: string, looped: boolean): Sound
+			local snd = Instance.new("Sound")
+			snd.SoundId = id
+			snd.Looped = looped
+			snd.Volume = 0
+			snd.RollOffMode = Enum.RollOffMode.Inverse
+			snd.RollOffMinDistance = 10000
+			snd.RollOffMaxDistance = 10001
+			snd.Parent = parent
+			return snd
+		end
+
+		function pointOneShot(parent: Instance, id: string, volume: number)
+			local snd = pointSound(parent, id, false)
+			snd.Volume = volume
+			snd:Play()
+			snd.Ended:Once(function()
+				snd:Destroy()
+			end)
+			task.delay(8, function()
+				if snd.Parent then
+					snd:Destroy()
+				end
+			end)
+		end
+
+		-- El "oído izquierdo": una pieza que sigue a la cámara, a la izquierda
+		leftEar = soundPoint("OidoIzquierdo")
+
+		-- Dirección de la vista y su derecha (en casillas: x = adelante, y = costado)
+		function viewBasis()
+			local yaw = state.angle + state.lookOffset
+			return Vector2.new(math.cos(yaw), math.sin(yaw)), Vector2.new(-math.sin(yaw), math.cos(yaw))
+		end
+	end -- sonidos en un lugar
+
+	-- ─────────────────────────────────────────────────────────────
+	-- EL OBSERVADOR
+	-- No mata: solo incomoda. Se asoma desde un hueco del lado IZQUIERDO, lejos
+	-- (5 a 9 casillas adelante). Sale despacio de costado, te mira, susurra
+	-- "I see you" y vuelve a meterse. Si te acercás demasiado, se esconde antes.
+	-- La imagen es media cara: el lado cortado queda pegado a la esquina del
+	-- hueco, como si la otra mitad estuviera escondida detrás de la pared.
+	-- ─────────────────────────────────────────────────────────────
+	-- (lo que se usa fuera de este bloque)
+	local OBS, watcher, nextWatcherAt, stopWatcherAudio, applyWatcherAudio, updateWatcher
+	local updateWatcherVisual
+	do
+		OBS = Config.OBSERVADOR
+		watcher = nil
+		nextWatcherAt = now() + randomBetween(OBS.COOLDOWN)
+
+		local obsPart = Instance.new("Part")
+		obsPart.Name = "Observador"
+		obsPart.Anchored = true
+		obsPart.CanCollide = false
+		obsPart.CanQuery = false
+		obsPart.CanTouch = false
+		obsPart.CastShadow = false
+		obsPart.Transparency = 1
+		local obsGui = Instance.new("SurfaceGui")
+		obsGui.Face = Enum.NormalId.Front
+		obsGui.LightInfluence = 0
+		obsGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		obsGui.PixelsPerStud = 64
+		obsGui.Parent = obsPart
+		local obsClip = Instance.new("Frame") -- recorta lo que queda detrás de la esquina
+		obsClip.BackgroundTransparency = 1
+		obsClip.ClipsDescendants = true
+		obsClip.Size = UDim2.fromScale(1, 1)
+		obsClip.Parent = obsGui
+		local obsImg = Instance.new("ImageLabel")
+		obsImg.BackgroundTransparency = 1
+		obsImg.Image = OBS.IMAGE
+		obsImg.Parent = obsClip
+		local obsSound = soundPoint("SonidoObservador")
+
+		local watcherAudio = nil
+
+		local function startWatcherAudio()
+			if watcherAudio then
+				watcherAudio.wind:Destroy()
+				watcherAudio.ring:Destroy()
+			end
+			watcherAudio = {
+				master = 0,
+				stopping = false,
+				stopAt = 0,
+				wind = pointSound(obsSound, OBS.SOUNDS.Viento, true),
+				ring = pointSound(obsSound, OBS.SOUNDS.Pitido, true),
+			}
+			watcherAudio.wind:Play()
+			watcherAudio.ring:Play()
+		end
+
+		function stopWatcherAudio()
+			if watcherAudio and not watcherAudio.stopping then
+				watcherAudio.stopping = true
+				watcherAudio.stopAt = now()
+			end
+		end
+
+		function applyWatcherAudio(dt: number)
+			local a = watcherAudio
+			if not a then
+				return
+			end
+			a.master = approach(a.master, if a.stopping then 0 else 0.22, if a.stopping then 0.25 else 0.6, dt)
+			a.wind.Volume = a.master
+			a.ring.Volume = a.master
+			if a.stopping and now() > a.stopAt + 1.5 then
+				a.wind:Destroy()
+				a.ring:Destroy()
+				watcherAudio = nil
+			end
+		end
+
+		-- "I see you" susurrado: pegado al oído izquierdo, con un eco tenue desde él
+		local function sayISeeYou()
+			if not watcherAudio then
+				return
+			end
+			pointOneShot(leftEar, OBS.SOUNDS.Susurro, 1)
+			pointOneShot(obsSound, OBS.SOUNDS.Eco, watcherAudio.master)
+		end
+
+		local function spawnWatcher(): boolean
+			local px = math.floor(state.x)
+			local options = {}
+			for cx = px + OBS.DISTANCE[1], px + OBS.DISTANCE[2] do
+				if Corridor.isNicheColumn(cx) and Corridor.tileAt(cx, CY - 1) ~= "#" then
+					local taken = entity ~= nil and entity.cellX == cx
+					for _, it in items do
+						if not it.picked and it.cellX == cx then
+							taken = true
+						end
+					end
+					if not taken then
+						table.insert(options, cx)
+					end
+				end
+			end
+			if #options == 0 then
+				return false
+			end
+			watcher = {
+				cellX = options[math.random(1, #options)],
+				phase = "asoma", -- asoma -> mira -> vuelve
+				t = 0,
+				stare = 2.6 + math.random() * 1.4,
+				out = 0, -- 0 = escondido en el hueco, 1 = asomado al pasillo
+				spoke = false,
+			}
+			workspace:SetAttribute("PruebaObservadorEn", watcher.cellX) -- modo de prueba
+			startWatcherAudio()
+			return true
+		end
+
+		function updateWatcher(dt: number)
+			-- Modo de prueba: workspace:SetAttribute("PruebaObservador", true) -> aparece ya
+			-- (con un número: aparece en el primer hueco izquierdo desde esa columna)
+			local forced = workspace:GetAttribute("PruebaObservador")
+			if forced then
+				workspace:SetAttribute("PruebaObservador", nil)
+				if watcher then
+					stopWatcherAudio()
+					watcher = nil
+				end
+				if typeof(forced) == "number" then
+					for cx = math.floor(forced), math.floor(forced) + 200 do
+						if Corridor.isNicheColumn(cx) and Corridor.tileAt(cx, CY - 1) ~= "#" then
+							watcher = { cellX = cx, phase = "asoma", t = 0, stare = 3, out = 0, spoke = false }
+							workspace:SetAttribute("PruebaObservadorEn", cx)
+							startWatcherAudio()
+							break
+						end
+					end
+				else
+					spawnWatcher()
+				end
+			end
+			local t = now()
+			if not watcher then
+				if state.step >= OBS.MIN_STEPS and t >= nextWatcherAt and not state.move and not calmZone() then
+					if not spawnWatcher() then
+						nextWatcherAt = t + 2
+					end
+				end
+				return
+			end
+			local w = watcher
+			w.t += dt
+			local distance = w.cellX + 0.5 - state.x
+			-- si te acercás mucho (o lo pasaste), se mete enseguida
+			if w.phase ~= "vuelve" and distance < OBS.HIDE_DISTANCE then
+				w.phase = "vuelve"
+				w.t = 0
+				w.fast = true
+			end
+			if w.phase == "asoma" then
+				local o = math.min(1, w.t / 1.6)
+				w.out = o * o * (3 - 2 * o)
+				if w.t >= 1.6 then
+					w.phase = "mira"
+					w.t = 0
+				end
+			elseif w.phase == "mira" then
+				w.out = 1 + math.sin(w.t * 1.7) * 0.03 -- leve balanceo
+				if not w.spoke and w.t > 0.5 then
+					w.spoke = true
+					sayISeeYou()
+				end
+				if w.t >= w.stare then
+					w.phase = "vuelve"
+					w.t = 0
+				end
+			else
+				local dur = if w.fast then 0.35 else 1.1
+				if w.startOut == nil then
+					w.startOut = w.out
+				end
+				local p = math.min(1, w.t / dur)
+				w.out = w.startOut * (1 - p * p)
+				if p >= 1 then
+					stopWatcherAudio()
+					watcher = nil
+					nextWatcherAt = t + randomBetween(OBS.COOLDOWN) * (1 - getTension() * 0.4)
+					return
+				end
+			end
+			-- el sonido sale de donde está: desde adentro del hueco hacia el pasillo
+			local insideY = CY - 0.55
+			local outY = CY + 0.2
+			obsSound.Position = Vector3.new((w.cellX + 0.55) * C, Config.EYE_HEIGHT, (insideY + (outY - insideY) * w.out) * C)
+		end
+
+		function updateWatcherVisual()
+			local w = watcher
+			if not w then
+				obsPart.Parent = nil
+				return
+			end
+			local dir, right = viewBasis()
+			local pos = Vector2.new(state.x, state.y)
+			local corner = Vector2.new(w.cellX, CY) - pos
+			local anchor = Vector2.new(w.cellX + 0.25, CY - 0.05) - pos
+			local fC, lC = corner:Dot(dir), corner:Dot(right)
+			local fA = anchor:Dot(dir)
+			if fC < 0.3 or fA < 0.3 then
+				obsPart.Parent = nil
+				return
+			end
+			-- todo se ubica en un plano frente a la cámara, a la distancia del ancla
+			local h = OBS.HEIGHT * Config.WALL_HEIGHT
+			local sw = h * OBS.SPRITE.w / OBS.SPRITE.h
+			local hidden = (1 - math.min(1, w.out)) * sw * OBS.FACE_FRACTION -- lo que queda detrás de la esquina
+			local visible = sw - hidden
+			if visible <= 0.01 then
+				obsPart.Parent = nil
+				return
+			end
+			local cornerLat = lC * fA / fC * C -- la esquina vista a esa distancia (studs)
+			local mid = cornerLat + visible / 2
+			local camXZ = Vector3.new(state.x * C, 0, state.y * C)
+			local dir3 = Vector3.new(dir.X, 0, dir.Y)
+			local right3 = Vector3.new(right.X, 0, right.Y)
+			local center = camXZ + dir3 * (fA * C) + right3 * mid + Vector3.new(0, h / 2 + state.bob, 0)
+			obsPart.Size = Vector3.new(visible, h, 0.05)
+			obsPart.CFrame = CFrame.lookAt(center, center - dir3)
+			obsPart.Parent = workspace
+			obsImg.Size = UDim2.fromScale(sw / visible, 1)
+			obsImg.Position = UDim2.fromScale(-hidden / visible, 0)
+			-- se ve de lejos: la niebla lo oscurece mucho menos que a lo demás
+			local darkness = math.min(0.85, fA / (Lighting.FogEnd / C) * 0.55)
+			local level = math.round(darkness * 40) / 40
+			obsImg.ImageColor3 = Color3.new(1 - level, 1 - level, 1 - level)
+		end
+	end -- Observador
+
+	-- ─────────────────────────────────────────────────────────────
+	-- ESCONDERSE EN LOS HUECOS (para el Corredor)
+	-- Parate al lado de un hueco, miralo (A / D) y apretá C. Se puede mientras el
+	-- Corredor viene y, después del paso 1000, en cualquier momento. Si en ese
+	-- hueco hay una entidad, te atrapa ella. Escondido, mirás hacia el pasillo;
+	-- cuando se fue, C de nuevo para salir.
+	-- ─────────────────────────────────────────────────────────────
+	-- (lo que se usa fuera de este bloque)
+	local RUN, runner, nextRunnerAt, hideSideAvailable, isPlayerHidden, enterNiche
+	local exitNiche, updateHide, hideLookTarget, RSHEET, runnerFrameIndex, runnerFrameOffset
+	local stopRunnerAudio, applyRunnerAudio, updateRunner, updateRunnerVisual
+	do
+		RUN = Config.CORREDOR
+		runner = nil
+
+		local function freeHideUnlocked(): boolean
+			return state.step > Config.SHOP_DOOR_STEP
+		end
+
+		function hideSideAvailable()
+			local runnerComing = runner ~= nil and not runner.passed
+			if not (runnerComing or freeHideUnlocked()) or state.move or state.hide then
+				return nil
+			end
+			for _, key in { Enum.KeyCode.A, Enum.KeyCode.D } do
+				local look = LOOK_KEYS[key]
+				if
+					state.lookTarget == look.angle
+					and math.abs(state.lookOffset - look.angle) < 0.3
+					and canLook(key)
+					and Corridor.tileAt(math.floor(state.x), look.row) ~= "#"
+				then
+					return { key = key, row = look.row }
+				end
+			end
+			return nil
+		end
+
+		function isPlayerHidden(): boolean
+			local h = state.hide
+			return h ~= nil and (h.phase == "dentro" or (h.phase == "entrando" and h.p > 0.5))
+		end
+
+		function enterNiche(): boolean
+			local side = hideSideAvailable()
+			if not side then
+				return false
+			end
+			local cx = math.floor(state.x)
+			-- si en ese hueco hay una entidad, te atrapa ella
+			if entity and not entity.fading and entity.cellX == cx and entity.row == side.row then
+				killPlayer(entity.typeId)
+				return true
+			end
+			state.hide = {
+				cellX = cx,
+				row = side.row,
+				-- adentro del hueco se mira hacia el pasillo (para verlo pasar)
+				faceAngle = if side.row < CY then LOOK_KEYS[Enum.KeyCode.D].angle else LOOK_KEYS[Enum.KeyCode.A].angle,
+				phase = "entrando",
+				p = 0,
+			}
+			table.clear(heldLookKeys)
+			playFootstep()
+			return true
+		end
+
+		function exitNiche(): boolean
+			if not state.hide or state.hide.phase ~= "dentro" or runner then
+				return false
+			end
+			state.hide.phase = "saliendo"
+			state.hide.p = 0
+			playFootstep()
+			return true
+		end
+
+		function updateHide(dt: number)
+			local h = state.hide
+			if not h then
+				return
+			end
+			local nicheY = h.row + 0.5
+			local corridorY = CY + 0.5
+			if h.phase == "entrando" then
+				h.p = math.min(1, h.p + dt / 0.4)
+				local e = h.p * h.p * (3 - 2 * h.p)
+				state.y = corridorY + (nicheY - corridorY) * e
+				if h.p >= 1 then
+					h.phase = "dentro"
+				end
+			elseif h.phase == "saliendo" then
+				h.p = math.min(1, h.p + dt / 0.4)
+				local e = h.p * h.p * (3 - 2 * h.p)
+				state.y = nicheY + (corridorY - nicheY) * e
+				if h.p >= 1 then
+					state.y = corridorY
+					state.hide = nil
+				end
+			end
+		end
+
+		-- Hacia dónde se mira mientras estás en el hueco (o saliendo)
+		function hideLookTarget(): number?
+			local h = state.hide
+			if not h then
+				return nil
+			end
+			if h.phase == "saliendo" then
+				return 0
+			end
+			if h.phase == "entrando" and h.p < 0.5 then
+				return state.lookTarget -- primero entra, después se da vuelta
+			end
+			return h.faceAngle
+		end
+
+		-- ─────────────────────────────────────────────────────────────
+		-- EL CORREDOR
+		-- ─────────────────────────────────────────────────────────────
+		nextRunnerAt = now() + randomBetween(RUN.COOLDOWN)
+		RSHEET = RUN.SHEET
+
+		function runnerFrameIndex(): number
+			return math.floor(now() * 1000 / RSHEET.frameMs) % RSHEET.frames
+		end
+
+		function runnerFrameOffset(index: number): Vector2
+			return Vector2.new((index % RSHEET.columns) * RSHEET.w, math.floor(index / RSHEET.columns) * RSHEET.h)
+		end
+
+		local runHeight = RUN.HEIGHT * Config.WALL_HEIGHT
+		local runPart = Instance.new("Part")
+		runPart.Name = "Corredor"
+		runPart.Anchored = true
+		runPart.CanCollide = false
+		runPart.CanQuery = false
+		runPart.CanTouch = false
+		runPart.CastShadow = false
+		runPart.Transparency = 1
+		runPart.Size = Vector3.new(runHeight * RSHEET.w / RSHEET.h, runHeight, 0.05)
+		local runGui = Instance.new("SurfaceGui")
+		runGui.Face = Enum.NormalId.Front
+		runGui.LightInfluence = 0
+		runGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		runGui.CanvasSize = Vector2.new(RSHEET.w * 2, RSHEET.h * 2)
+		runGui.Parent = runPart
+		local runImg = Instance.new("ImageLabel")
+		runImg.BackgroundTransparency = 1
+		runImg.Image = RUN.IMAGE
+		runImg.ImageRectSize = Vector2.new(RSHEET.w, RSHEET.h)
+		runImg.Size = UDim2.fromScale(1, 1)
+		runImg.Parent = runGui
+
+		local runnerAudio = nil
+
+		local function runnerCloseness(dist: number): number
+			return math.clamp(1 - dist / RUN.START_AHEAD, 0, 1)
+		end
+
+		local function startRunnerAudio()
+			if runnerAudio then
+				runnerAudio.rumble:Destroy()
+			end
+			local rumble = Instance.new("Sound")
+			rumble.SoundId = RUN.SOUNDS.Retumbo
+			rumble.Looped = true
+			rumble.Volume = 0
+			rumble.Parent = camera
+			rumble:Play()
+			runnerAudio = {
+				master = 0.6,
+				stopping = false,
+				stopAt = 0,
+				cutoff = 500, -- lejos: apagado (pasabajos de la web)
+				cutoffT = 500,
+				rumbleVol = 0,
+				rumbleVolT = 0,
+				rumbleRate = 36,
+				rumbleRateT = 36,
+				rumble = rumble,
+				nextVoice = now() + 1.5,
+				nextCrack = now() + 2.5,
+			}
+		end
+
+		function stopRunnerAudio()
+			if runnerAudio and not runnerAudio.stopping then
+				runnerAudio.stopping = true
+				runnerAudio.stopAt = now()
+			end
+		end
+
+		function applyRunnerAudio(dt: number)
+			local a = runnerAudio
+			if not a then
+				return
+			end
+			if a.stopping then
+				a.master = approach(a.master, 0, 0.3, dt)
+			end
+			a.cutoff = approach(a.cutoff, a.cutoffT, 0.15, dt)
+			a.rumbleVol = approach(a.rumbleVol, a.rumbleVolT, 0.2, dt)
+			a.rumbleRate = approach(a.rumbleRate, a.rumbleRateT, 0.3, dt)
+			a.rumble.Volume = a.master * a.rumbleVol * lowpassGain(a.rumbleRate * 1.5, a.cutoff)
+			a.rumble.PlaybackSpeed = a.rumbleRate / 36
+			if a.stopping and now() > a.stopAt + 1.5 then
+				a.rumble:Destroy()
+				runnerAudio = nil
+			end
+		end
+
+		local function playRunnerStep(dist: number)
+			local c = runnerCloseness(dist)
+			local list = RUN.SOUNDS.Pasos
+			playSound(list[math.random(1, #list)], math.min(1, 0.05 + 0.9 * c * c), 0.85 + math.random() * 0.2)
+			local a = runnerAudio
+			if not a or a.stopping then
+				return
+			end
+			-- golpe grave del pisotón y jadeo en cada paso, apagados cuando está lejos
+			playSound(RUN.SOUNDS.Pisoton, a.master * (0.25 + c * 0.5) * lowpassGain(70, a.cutoff), 1)
+			local breath = a.master * 0.35 * c * lowpassGain(1300, a.cutoff)
+			if breath > 0.005 then
+				task.delay(0.04, function()
+					playSound(RUN.SOUNDS.Jadeo, breath, 0.9 + math.random() * 0.25)
+				end)
+			end
+		end
+
+		local function updateRunnerAudio(dist: number)
+			local a = runnerAudio
+			if not a or a.stopping then
+				return
+			end
+			local c = runnerCloseness(dist)
+			local t = now()
+			a.cutoffT = 450 + c * c * 11000
+			a.rumbleVolT = 0.05 + c * 0.4
+			a.rumbleRateT = 36 + c * 26
+			-- balbuceos: sílabas guturales sueltas, cada vez más seguidas
+			if t >= a.nextVoice then
+				local list = RUN.SOUNDS.Balbuceos
+				playSound(list[math.random(1, #list)], a.master * (0.1 + c * 0.55) * lowpassGain(800, a.cutoff), 0.85 + math.random() * 0.3)
+				a.nextVoice = t + (0.9 - c * 0.65) * (0.6 + math.random() * 0.8)
+			end
+			-- crujidos de huesos: ráfagas de chasquidos secos
+			if t >= a.nextCrack then
+				local list = RUN.SOUNDS.Huesos
+				playSound(list[math.random(1, #list)], a.master * (0.3 + c) * lowpassGain(3000, a.cutoff), 0.9 + math.random() * 0.2)
+				a.nextCrack = t + (2.2 - c * 1.6) * (0.5 + math.random())
+			end
+		end
+
+		local function spawnRunner(): boolean
+			if state.hide then
+				return false
+			end
+			runner = { x = state.x + RUN.START_AHEAD, passed = false, nextStep = 0, stepIndex = 0 }
+			startRunnerAudio()
+			return true
+		end
+
+		local function endRunner()
+			stopRunnerAudio()
+			runner = nil
+			nextRunnerAt = now() + randomBetween(RUN.COOLDOWN)
+		end
+
+		function updateRunner(dt: number)
+			if corrMannequin and not runner then
+				nextRunnerAt = math.max(nextRunnerAt, now() + 8) -- el maniquí bloquea el camino
+				return
+			end
+			-- Modo de prueba: workspace:SetAttribute("PruebaCorredor", true) -> viene ya
+			if workspace:GetAttribute("PruebaCorredor") then
+				workspace:SetAttribute("PruebaCorredor", nil)
+				if not runner then
+					spawnRunner()
+				end
+			end
+			local t = now()
+			if not runner then
+				if state.step >= RUN.MIN_STEPS and t >= nextRunnerAt and not state.move and not calmZone() then
+					if not spawnRunner() then
+						nextRunnerAt = t + 3
+					end
+				end
+				return
+			end
+			local r = runner
+			r.x -= RUN.START_AHEAD / RUN.WARNING * dt
+			-- llegó a donde estás
+			if not r.passed and r.x <= state.x + 0.4 then
+				if isPlayerHidden() then
+					r.passed = true
+					playSound(RUN.SOUNDS.Pasa, 1, 1)
+				else
+					killPlayer("corredor")
+					return
+				end
+			end
+			-- pasos corriendo: suenan desde que aparece, más fuertes cuanto más cerca
+			local dist = math.abs(r.x - state.x)
+			if t >= r.nextStep then
+				playRunnerStep(dist)
+				r.stepIndex += 1
+				r.nextStep = t + 0.26 + (r.stepIndex % 2) * 0.03
+			end
+			updateRunnerAudio(dist)
+			if r.x < state.x - 8 then
+				endRunner() -- ya se fue lejos por detrás
+			end
+		end
+
+		function updateRunnerVisual()
+			local r = runner
+			if not r then
+				runPart.Parent = nil
+				return
+			end
+			local dir = viewBasis()
+			local forward = (Vector2.new(r.x, CY + 0.5) - Vector2.new(state.x, state.y)):Dot(dir)
+			if forward < 0.2 then
+				runPart.Parent = nil
+				return
+			end
+			local camPos = camera.CFrame.Position
+			local bounce = math.abs(math.sin(now() * 1000 / 130)) * 0.05 * Config.WALL_HEIGHT -- trote
+			local bottom = RUN.ELEVATION * Config.WALL_HEIGHT + state.bob - bounce
+			local pos = Vector3.new(r.x * C, bottom + runHeight / 2, (CY + 0.5) * C)
+			runPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+			runPart.Parent = workspace
+			runImg.ImageRectOffset = runnerFrameOffset(runnerFrameIndex())
+			-- se lo ve venir de lejos: la niebla lo oscurece menos que al resto
+			local darkness = math.min(0.9, forward / (Lighting.FogEnd / C) * 0.5)
+			local level = math.round(darkness * 40) / 40
+			runImg.ImageColor3 = Color3.new(1 - level, 1 - level, 1 - level)
+		end
+	end -- esconderse y Corredor
+
+
+	-- ─────────────────────────────────────────────────────────────
+	-- Una tarjeta con imagen que siempre mira a la cámara (para el Niño, etc.)
+	-- ─────────────────────────────────────────────────────────────
+	local function billboardCard(name: string, canvas: Vector2)
 		local part = Instance.new("Part")
 		part.Name = name
 		part.Anchored = true
 		part.CanCollide = false
 		part.CanQuery = false
 		part.CanTouch = false
+		part.CastShadow = false
 		part.Transparency = 1
-		part.Size = Vector3.new(0.2, 0.2, 0.2)
-		part.Parent = workspace
-		return part
+		local gui = Instance.new("SurfaceGui")
+		gui.Face = Enum.NormalId.Front
+		gui.LightInfluence = 0
+		gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		gui.CanvasSize = canvas
+		gui.Parent = part
+		local img = Instance.new("ImageLabel")
+		img.BackgroundTransparency = 1
+		img.Size = UDim2.fromScale(1, 1)
+		img.Parent = gui
+		return part, img, gui
 	end
 
-	function pointSound(parent: Instance, id: string, looped: boolean): Sound
-		local snd = Instance.new("Sound")
-		snd.SoundId = id
-		snd.Looped = looped
-		snd.Volume = 0
-		snd.RollOffMode = Enum.RollOffMode.Inverse
-		snd.RollOffMinDistance = 10000
-		snd.RollOffMaxDistance = 10001
-		snd.Parent = parent
-		return snd
+	local function shadeFor(level: number): Color3
+		local l = math.round(level * 40) / 40
+		return Color3.new(1 - l, 1 - l, 1 - l)
 	end
 
-	function pointOneShot(parent: Instance, id: string, volume: number)
-		local snd = pointSound(parent, id, false)
-		snd.Volume = volume
-		snd:Play()
-		snd.Ended:Once(function()
-			snd:Destroy()
-		end)
-		task.delay(8, function()
-			if snd.Parent then
-				snd:Destroy()
+	-- ─────────────────────────────────────────────────────────────
+	-- EL NIÑO
+	-- Muy de vez en cuando, cuando adelante hay dos huecos enfrentados, se lo ve
+	-- A LO LEJOS cruzar el pasillo de un hueco al otro. A mitad de camino se
+	-- detiene un momento, de frente, y después sigue. Si te acercás demasiado,
+	-- termina de cruzar rápido y desaparece. No mata.
+	-- ─────────────────────────────────────────────────────────────
+	local NINO = Config.NINO
+	local kid, nextKidAt, updateKid, updateKidVisual, stopKidAudio, kidRolledColumns
+	do
+		kid = nil
+		nextKidAt = now() + randomBetween(NINO.COOLDOWN)
+		kidRolledColumns = {} -- cruces ya sorteados (cada uno se sortea una sola vez)
+		local KS = NINO.SHEET
+		local kidHeight = NINO.HEIGHT * Config.WALL_HEIGHT
+		local kidPart, kidImg = billboardCard("Nino", Vector2.new(KS.w, KS.h))
+		kidPart.Size = Vector3.new(kidHeight * KS.w / KS.h, kidHeight, 0.05)
+		kidImg.ImageRectSize = Vector2.new(KS.w, KS.h)
+		local kidSound = soundPoint("SonidoNino")
+		local kidAudio = nil
+
+		local function kidFrame(): number
+			return math.floor(now() * 1000 / KS.frameMs) % KS.frames
+		end
+
+		local function kidCloseness(): number
+			if not kid then
+				return 0
 			end
-		end)
-	end
-
-	-- El "oído izquierdo": una pieza que sigue a la cámara, a la izquierda
-	leftEar = soundPoint("OidoIzquierdo")
-
-	-- Dirección de la vista y su derecha (en casillas: x = adelante, y = costado)
-	function viewBasis()
-		local yaw = state.angle + state.lookOffset
-		return Vector2.new(math.cos(yaw), math.sin(yaw)), Vector2.new(-math.sin(yaw), math.cos(yaw))
-	end
-end -- sonidos en un lugar
-
--- ─────────────────────────────────────────────────────────────
--- EL OBSERVADOR
--- No mata: solo incomoda. Se asoma desde un hueco del lado IZQUIERDO, lejos
--- (5 a 9 casillas adelante). Sale despacio de costado, te mira, susurra
--- "I see you" y vuelve a meterse. Si te acercás demasiado, se esconde antes.
--- La imagen es media cara: el lado cortado queda pegado a la esquina del
--- hueco, como si la otra mitad estuviera escondida detrás de la pared.
--- ─────────────────────────────────────────────────────────────
--- (lo que se usa fuera de este bloque)
-local OBS, watcher, nextWatcherAt, stopWatcherAudio, applyWatcherAudio, updateWatcher
-local updateWatcherVisual
-do
-	OBS = Config.OBSERVADOR
-	watcher = nil
-	nextWatcherAt = now() + randomBetween(OBS.COOLDOWN)
-
-	local obsPart = Instance.new("Part")
-	obsPart.Name = "Observador"
-	obsPart.Anchored = true
-	obsPart.CanCollide = false
-	obsPart.CanQuery = false
-	obsPart.CanTouch = false
-	obsPart.CastShadow = false
-	obsPart.Transparency = 1
-	local obsGui = Instance.new("SurfaceGui")
-	obsGui.Face = Enum.NormalId.Front
-	obsGui.LightInfluence = 0
-	obsGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	obsGui.PixelsPerStud = 64
-	obsGui.Parent = obsPart
-	local obsClip = Instance.new("Frame") -- recorta lo que queda detrás de la esquina
-	obsClip.BackgroundTransparency = 1
-	obsClip.ClipsDescendants = true
-	obsClip.Size = UDim2.fromScale(1, 1)
-	obsClip.Parent = obsGui
-	local obsImg = Instance.new("ImageLabel")
-	obsImg.BackgroundTransparency = 1
-	obsImg.Image = OBS.IMAGE
-	obsImg.Parent = obsClip
-	local obsSound = soundPoint("SonidoObservador")
-
-	local watcherAudio = nil
-
-	local function startWatcherAudio()
-		if watcherAudio then
-			watcherAudio.wind:Destroy()
-			watcherAudio.ring:Destroy()
+			return math.max(0.15, 1 - math.abs(kid.cellX + 0.5 - state.x) / 14)
 		end
-		watcherAudio = {
-			master = 0,
-			stopping = false,
-			stopAt = 0,
-			wind = pointSound(obsSound, OBS.SOUNDS.Viento, true),
-			ring = pointSound(obsSound, OBS.SOUNDS.Pitido, true),
-		}
-		watcherAudio.wind:Play()
-		watcherAudio.ring:Play()
-	end
 
-	function stopWatcherAudio()
-		if watcherAudio and not watcherAudio.stopping then
-			watcherAudio.stopping = true
-			watcherAudio.stopAt = now()
+		function stopKidAudio()
+			kidAudio = nil -- los sonidos sueltos terminan solos
 		end
-	end
 
-	function applyWatcherAudio(dt: number)
-		local a = watcherAudio
-		if not a then
-			return
-		end
-		a.master = approach(a.master, if a.stopping then 0 else 0.22, if a.stopping then 0.25 else 0.6, dt)
-		a.wind.Volume = a.master
-		a.ring.Volume = a.master
-		if a.stopping and now() > a.stopAt + 1.5 then
-			a.wind:Destroy()
-			a.ring:Destroy()
-			watcherAudio = nil
-		end
-	end
-
-	-- "I see you" susurrado: pegado al oído izquierdo, con un eco tenue desde él
-	local function sayISeeYou()
-		if not watcherAudio then
-			return
-		end
-		pointOneShot(leftEar, OBS.SOUNDS.Susurro, 1)
-		pointOneShot(obsSound, OBS.SOUNDS.Eco, watcherAudio.master)
-	end
-
-	local function spawnWatcher(): boolean
-		local px = math.floor(state.x)
-		local options = {}
-		for cx = px + OBS.DISTANCE[1], px + OBS.DISTANCE[2] do
-			if Corridor.isNicheColumn(cx) and Corridor.tileAt(cx, CY - 1) ~= "#" then
-				local taken = entity ~= nil and entity.cellX == cx
-				for _, it in items do
-					if not it.picked and it.cellX == cx then
-						taken = true
-					end
-				end
-				if not taken then
-					table.insert(options, cx)
+		local function findKidCrossing(): number?
+			local px = math.floor(state.x)
+			for cx = px + NINO.DISTANCE[1], px + NINO.DISTANCE[2] do
+				if
+					Corridor.isNicheColumn(cx)
+					and Corridor.tileAt(cx, CY - 1) ~= "#"
+					and Corridor.tileAt(cx, CY + 1) ~= "#"
+				then
+					return cx
 				end
 			end
+			return nil
 		end
-		if #options == 0 then
-			return false
-		end
-		watcher = {
-			cellX = options[math.random(1, #options)],
-			phase = "asoma", -- asoma -> mira -> vuelve
-			t = 0,
-			stare = 2.6 + math.random() * 1.4,
-			out = 0, -- 0 = escondido en el hueco, 1 = asomado al pasillo
-			spoke = false,
-		}
-		workspace:SetAttribute("PruebaObservadorEn", watcher.cellX) -- modo de prueba
-		startWatcherAudio()
-		return true
-	end
 
-	function updateWatcher(dt: number)
-		-- Modo de prueba: workspace:SetAttribute("PruebaObservador", true) -> aparece ya
-		-- (con un número: aparece en el primer hueco izquierdo desde esa columna)
-		local forced = workspace:GetAttribute("PruebaObservador")
-		if forced then
-			workspace:SetAttribute("PruebaObservador", nil)
-			if watcher then
-				stopWatcherAudio()
-				watcher = nil
-			end
+		local function spawnKid(cx: number)
+			local leftToRight = math.random() < 0.5
+			kid = {
+				cellX = cx,
+				y = if leftToRight then CY - 0.5 else CY + 1.5, -- empieza en el centro de un hueco
+				dir = if leftToRight then 1 else -1, -- +1: de izquierda a derecha mirando adelante
+				phase = "cruza", -- cruza -> quieto (en el medio) -> sigue
+				pauseLeft = NINO.PAUSE,
+				hurry = false,
+				lastFrame = -1,
+			}
+			workspace:SetAttribute("PruebaNinoEn", cx) -- modo de prueba
+			kidAudio = { nextHum = now() + 0.3, nextGiggle = now() + 1.4 }
+		end
+
+		local function kidSay(id: string)
+			pointOneShot(kidSound, id, 0.9 * kidCloseness())
+		end
+
+		function updateKid(dt: number)
+			-- Modo de prueba: workspace:SetAttribute("PruebaNino", 40) -> cruza en el primer
+			-- cruce de huecos desde esa columna
+			local forced = workspace:GetAttribute("PruebaNino")
 			if typeof(forced) == "number" then
-				for cx = math.floor(forced), math.floor(forced) + 200 do
-					if Corridor.isNicheColumn(cx) and Corridor.tileAt(cx, CY - 1) ~= "#" then
-						watcher = { cellX = cx, phase = "asoma", t = 0, stare = 3, out = 0, spoke = false }
-						workspace:SetAttribute("PruebaObservadorEn", cx)
-						startWatcherAudio()
+				workspace:SetAttribute("PruebaNino", nil)
+				for cx = math.floor(forced), math.floor(forced) + 300 do
+					if Corridor.isNicheColumn(cx) and Corridor.tileAt(cx, CY - 1) ~= "#" and Corridor.tileAt(cx, CY + 1) ~= "#" then
+						spawnKid(cx)
 						break
 					end
 				end
+			end
+			local t = now()
+			if not kid then
+				if state.step < NINO.MIN_STEPS or t < nextKidAt or calmZone() then
+					return
+				end
+				local cx = findKidCrossing()
+				if cx == nil or kidRolledColumns[cx] then
+					return
+				end
+				kidRolledColumns[cx] = true
+				if math.random() >= NINO.CHANCE then
+					return
+				end
+				for _, it in items do
+					if not it.picked and it.cellX == cx then
+						return
+					end
+				end
+				if entity and entity.cellX == cx then
+					return
+				end
+				spawnKid(cx)
+				return
+			end
+			local k = kid
+			local distance = k.cellX + 0.5 - state.x
+			if not k.hurry and distance < 2.5 then
+				k.hurry = true -- te acercaste: se va rápido
+				if k.phase == "quieto" then
+					k.phase = "sigue"
+				end
+			end
+			-- se arrastra: avanza a tirones, con cada brazada del GIF
+			local pull = 0.25 + 1.5 * math.max(0, math.sin(kidFrame() / KS.frames * math.pi * 4)) ^ 2
+			local speed = NINO.SPEED * pull * (if k.hurry then 3 else 1)
+			local middle = CY + 0.5
+			local target = if k.dir > 0 then CY + 1.5 else CY - 0.5
+			if k.phase == "cruza" then
+				k.y += k.dir * speed * dt
+				if (k.dir > 0 and k.y >= middle) or (k.dir < 0 and k.y <= middle) then
+					k.y = middle
+					k.phase = if k.hurry then "sigue" else "quieto"
+					if not k.hurry then
+						task.delay(0.1, function()
+							if kid == k then
+								kidSay(NINO.SOUNDS.Carcajada)
+							end
+						end)
+					end
+				end
+			elseif k.phase == "quieto" then
+				k.pauseLeft -= dt
+				if k.pauseLeft <= 0 then
+					k.phase = "sigue"
+				end
 			else
-				spawnWatcher()
-			end
-		end
-		local t = now()
-		if not watcher then
-			if state.step >= OBS.MIN_STEPS and t >= nextWatcherAt and not state.move and not calmZone() then
-				if not spawnWatcher() then
-					nextWatcherAt = t + 2
-				end
-			end
-			return
-		end
-		local w = watcher
-		w.t += dt
-		local distance = w.cellX + 0.5 - state.x
-		-- si te acercás mucho (o lo pasaste), se mete enseguida
-		if w.phase ~= "vuelve" and distance < OBS.HIDE_DISTANCE then
-			w.phase = "vuelve"
-			w.t = 0
-			w.fast = true
-		end
-		if w.phase == "asoma" then
-			local o = math.min(1, w.t / 1.6)
-			w.out = o * o * (3 - 2 * o)
-			if w.t >= 1.6 then
-				w.phase = "mira"
-				w.t = 0
-			end
-		elseif w.phase == "mira" then
-			w.out = 1 + math.sin(w.t * 1.7) * 0.03 -- leve balanceo
-			if not w.spoke and w.t > 0.5 then
-				w.spoke = true
-				sayISeeYou()
-			end
-			if w.t >= w.stare then
-				w.phase = "vuelve"
-				w.t = 0
-			end
-		else
-			local dur = if w.fast then 0.35 else 1.1
-			if w.startOut == nil then
-				w.startOut = w.out
-			end
-			local p = math.min(1, w.t / dur)
-			w.out = w.startOut * (1 - p * p)
-			if p >= 1 then
-				stopWatcherAudio()
-				watcher = nil
-				nextWatcherAt = t + randomBetween(OBS.COOLDOWN) * (1 - getTension() * 0.4)
-				return
-			end
-		end
-		-- el sonido sale de donde está: desde adentro del hueco hacia el pasillo
-		local insideY = CY - 0.55
-		local outY = CY + 0.2
-		obsSound.Position = Vector3.new((w.cellX + 0.55) * C, Config.EYE_HEIGHT, (insideY + (outY - insideY) * w.out) * C)
-	end
-
-	function updateWatcherVisual()
-		local w = watcher
-		if not w then
-			obsPart.Parent = nil
-			return
-		end
-		local dir, right = viewBasis()
-		local pos = Vector2.new(state.x, state.y)
-		local corner = Vector2.new(w.cellX, CY) - pos
-		local anchor = Vector2.new(w.cellX + 0.25, CY - 0.05) - pos
-		local fC, lC = corner:Dot(dir), corner:Dot(right)
-		local fA = anchor:Dot(dir)
-		if fC < 0.3 or fA < 0.3 then
-			obsPart.Parent = nil
-			return
-		end
-		-- todo se ubica en un plano frente a la cámara, a la distancia del ancla
-		local h = OBS.HEIGHT * Config.WALL_HEIGHT
-		local sw = h * OBS.SPRITE.w / OBS.SPRITE.h
-		local hidden = (1 - math.min(1, w.out)) * sw * OBS.FACE_FRACTION -- lo que queda detrás de la esquina
-		local visible = sw - hidden
-		if visible <= 0.01 then
-			obsPart.Parent = nil
-			return
-		end
-		local cornerLat = lC * fA / fC * C -- la esquina vista a esa distancia (studs)
-		local mid = cornerLat + visible / 2
-		local camXZ = Vector3.new(state.x * C, 0, state.y * C)
-		local dir3 = Vector3.new(dir.X, 0, dir.Y)
-		local right3 = Vector3.new(right.X, 0, right.Y)
-		local center = camXZ + dir3 * (fA * C) + right3 * mid + Vector3.new(0, h / 2 + state.bob, 0)
-		obsPart.Size = Vector3.new(visible, h, 0.05)
-		obsPart.CFrame = CFrame.lookAt(center, center - dir3)
-		obsPart.Parent = workspace
-		obsImg.Size = UDim2.fromScale(sw / visible, 1)
-		obsImg.Position = UDim2.fromScale(-hidden / visible, 0)
-		-- se ve de lejos: la niebla lo oscurece mucho menos que a lo demás
-		local darkness = math.min(0.85, fA / (Lighting.FogEnd / C) * 0.55)
-		local level = math.round(darkness * 40) / 40
-		obsImg.ImageColor3 = Color3.new(1 - level, 1 - level, 1 - level)
-	end
-end -- Observador
-
--- ─────────────────────────────────────────────────────────────
--- ESCONDERSE EN LOS HUECOS (para el Corredor)
--- Parate al lado de un hueco, miralo (A / D) y apretá C. Se puede mientras el
--- Corredor viene y, después del paso 1000, en cualquier momento. Si en ese
--- hueco hay una entidad, te atrapa ella. Escondido, mirás hacia el pasillo;
--- cuando se fue, C de nuevo para salir.
--- ─────────────────────────────────────────────────────────────
--- (lo que se usa fuera de este bloque)
-local RUN, runner, nextRunnerAt, hideSideAvailable, isPlayerHidden, enterNiche
-local exitNiche, updateHide, hideLookTarget, RSHEET, runnerFrameIndex, runnerFrameOffset
-local stopRunnerAudio, applyRunnerAudio, updateRunner, updateRunnerVisual
-do
-	RUN = Config.CORREDOR
-	runner = nil
-
-	local function freeHideUnlocked(): boolean
-		return state.step > Config.SHOP_DOOR_STEP
-	end
-
-	function hideSideAvailable()
-		local runnerComing = runner ~= nil and not runner.passed
-		if not (runnerComing or freeHideUnlocked()) or state.move or state.hide then
-			return nil
-		end
-		for _, key in { Enum.KeyCode.A, Enum.KeyCode.D } do
-			local look = LOOK_KEYS[key]
-			if
-				state.lookTarget == look.angle
-				and math.abs(state.lookOffset - look.angle) < 0.3
-				and canLook(key)
-				and Corridor.tileAt(math.floor(state.x), look.row) ~= "#"
-			then
-				return { key = key, row = look.row }
-			end
-		end
-		return nil
-	end
-
-	function isPlayerHidden(): boolean
-		local h = state.hide
-		return h ~= nil and (h.phase == "dentro" or (h.phase == "entrando" and h.p > 0.5))
-	end
-
-	function enterNiche(): boolean
-		local side = hideSideAvailable()
-		if not side then
-			return false
-		end
-		local cx = math.floor(state.x)
-		-- si en ese hueco hay una entidad, te atrapa ella
-		if entity and not entity.fading and entity.cellX == cx and entity.row == side.row then
-			killPlayer(entity.typeId)
-			return true
-		end
-		state.hide = {
-			cellX = cx,
-			row = side.row,
-			-- adentro del hueco se mira hacia el pasillo (para verlo pasar)
-			faceAngle = if side.row < CY then LOOK_KEYS[Enum.KeyCode.D].angle else LOOK_KEYS[Enum.KeyCode.A].angle,
-			phase = "entrando",
-			p = 0,
-		}
-		table.clear(heldLookKeys)
-		playFootstep()
-		return true
-	end
-
-	function exitNiche(): boolean
-		if not state.hide or state.hide.phase ~= "dentro" or runner then
-			return false
-		end
-		state.hide.phase = "saliendo"
-		state.hide.p = 0
-		playFootstep()
-		return true
-	end
-
-	function updateHide(dt: number)
-		local h = state.hide
-		if not h then
-			return
-		end
-		local nicheY = h.row + 0.5
-		local corridorY = CY + 0.5
-		if h.phase == "entrando" then
-			h.p = math.min(1, h.p + dt / 0.4)
-			local e = h.p * h.p * (3 - 2 * h.p)
-			state.y = corridorY + (nicheY - corridorY) * e
-			if h.p >= 1 then
-				h.phase = "dentro"
-			end
-		elseif h.phase == "saliendo" then
-			h.p = math.min(1, h.p + dt / 0.4)
-			local e = h.p * h.p * (3 - 2 * h.p)
-			state.y = nicheY + (corridorY - nicheY) * e
-			if h.p >= 1 then
-				state.y = corridorY
-				state.hide = nil
-			end
-		end
-	end
-
-	-- Hacia dónde se mira mientras estás en el hueco (o saliendo)
-	function hideLookTarget(): number?
-		local h = state.hide
-		if not h then
-			return nil
-		end
-		if h.phase == "saliendo" then
-			return 0
-		end
-		if h.phase == "entrando" and h.p < 0.5 then
-			return state.lookTarget -- primero entra, después se da vuelta
-		end
-		return h.faceAngle
-	end
-
-	-- ─────────────────────────────────────────────────────────────
-	-- EL CORREDOR
-	-- ─────────────────────────────────────────────────────────────
-	nextRunnerAt = now() + randomBetween(RUN.COOLDOWN)
-	RSHEET = RUN.SHEET
-
-	function runnerFrameIndex(): number
-		return math.floor(now() * 1000 / RSHEET.frameMs) % RSHEET.frames
-	end
-
-	function runnerFrameOffset(index: number): Vector2
-		return Vector2.new((index % RSHEET.columns) * RSHEET.w, math.floor(index / RSHEET.columns) * RSHEET.h)
-	end
-
-	local runHeight = RUN.HEIGHT * Config.WALL_HEIGHT
-	local runPart = Instance.new("Part")
-	runPart.Name = "Corredor"
-	runPart.Anchored = true
-	runPart.CanCollide = false
-	runPart.CanQuery = false
-	runPart.CanTouch = false
-	runPart.CastShadow = false
-	runPart.Transparency = 1
-	runPart.Size = Vector3.new(runHeight * RSHEET.w / RSHEET.h, runHeight, 0.05)
-	local runGui = Instance.new("SurfaceGui")
-	runGui.Face = Enum.NormalId.Front
-	runGui.LightInfluence = 0
-	runGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-	runGui.CanvasSize = Vector2.new(RSHEET.w * 2, RSHEET.h * 2)
-	runGui.Parent = runPart
-	local runImg = Instance.new("ImageLabel")
-	runImg.BackgroundTransparency = 1
-	runImg.Image = RUN.IMAGE
-	runImg.ImageRectSize = Vector2.new(RSHEET.w, RSHEET.h)
-	runImg.Size = UDim2.fromScale(1, 1)
-	runImg.Parent = runGui
-
-	local runnerAudio = nil
-
-	local function runnerCloseness(dist: number): number
-		return math.clamp(1 - dist / RUN.START_AHEAD, 0, 1)
-	end
-
-	local function startRunnerAudio()
-		if runnerAudio then
-			runnerAudio.rumble:Destroy()
-		end
-		local rumble = Instance.new("Sound")
-		rumble.SoundId = RUN.SOUNDS.Retumbo
-		rumble.Looped = true
-		rumble.Volume = 0
-		rumble.Parent = camera
-		rumble:Play()
-		runnerAudio = {
-			master = 0.6,
-			stopping = false,
-			stopAt = 0,
-			cutoff = 500, -- lejos: apagado (pasabajos de la web)
-			cutoffT = 500,
-			rumbleVol = 0,
-			rumbleVolT = 0,
-			rumbleRate = 36,
-			rumbleRateT = 36,
-			rumble = rumble,
-			nextVoice = now() + 1.5,
-			nextCrack = now() + 2.5,
-		}
-	end
-
-	function stopRunnerAudio()
-		if runnerAudio and not runnerAudio.stopping then
-			runnerAudio.stopping = true
-			runnerAudio.stopAt = now()
-		end
-	end
-
-	function applyRunnerAudio(dt: number)
-		local a = runnerAudio
-		if not a then
-			return
-		end
-		if a.stopping then
-			a.master = approach(a.master, 0, 0.3, dt)
-		end
-		a.cutoff = approach(a.cutoff, a.cutoffT, 0.15, dt)
-		a.rumbleVol = approach(a.rumbleVol, a.rumbleVolT, 0.2, dt)
-		a.rumbleRate = approach(a.rumbleRate, a.rumbleRateT, 0.3, dt)
-		a.rumble.Volume = a.master * a.rumbleVol * lowpassGain(a.rumbleRate * 1.5, a.cutoff)
-		a.rumble.PlaybackSpeed = a.rumbleRate / 36
-		if a.stopping and now() > a.stopAt + 1.5 then
-			a.rumble:Destroy()
-			runnerAudio = nil
-		end
-	end
-
-	local function playRunnerStep(dist: number)
-		local c = runnerCloseness(dist)
-		local list = RUN.SOUNDS.Pasos
-		playSound(list[math.random(1, #list)], math.min(1, 0.05 + 0.9 * c * c), 0.85 + math.random() * 0.2)
-		local a = runnerAudio
-		if not a or a.stopping then
-			return
-		end
-		-- golpe grave del pisotón y jadeo en cada paso, apagados cuando está lejos
-		playSound(RUN.SOUNDS.Pisoton, a.master * (0.25 + c * 0.5) * lowpassGain(70, a.cutoff), 1)
-		local breath = a.master * 0.35 * c * lowpassGain(1300, a.cutoff)
-		if breath > 0.005 then
-			task.delay(0.04, function()
-				playSound(RUN.SOUNDS.Jadeo, breath, 0.9 + math.random() * 0.25)
-			end)
-		end
-	end
-
-	local function updateRunnerAudio(dist: number)
-		local a = runnerAudio
-		if not a or a.stopping then
-			return
-		end
-		local c = runnerCloseness(dist)
-		local t = now()
-		a.cutoffT = 450 + c * c * 11000
-		a.rumbleVolT = 0.05 + c * 0.4
-		a.rumbleRateT = 36 + c * 26
-		-- balbuceos: sílabas guturales sueltas, cada vez más seguidas
-		if t >= a.nextVoice then
-			local list = RUN.SOUNDS.Balbuceos
-			playSound(list[math.random(1, #list)], a.master * (0.1 + c * 0.55) * lowpassGain(800, a.cutoff), 0.85 + math.random() * 0.3)
-			a.nextVoice = t + (0.9 - c * 0.65) * (0.6 + math.random() * 0.8)
-		end
-		-- crujidos de huesos: ráfagas de chasquidos secos
-		if t >= a.nextCrack then
-			local list = RUN.SOUNDS.Huesos
-			playSound(list[math.random(1, #list)], a.master * (0.3 + c) * lowpassGain(3000, a.cutoff), 0.9 + math.random() * 0.2)
-			a.nextCrack = t + (2.2 - c * 1.6) * (0.5 + math.random())
-		end
-	end
-
-	local function spawnRunner(): boolean
-		if state.hide then
-			return false
-		end
-		runner = { x = state.x + RUN.START_AHEAD, passed = false, nextStep = 0, stepIndex = 0 }
-		startRunnerAudio()
-		return true
-	end
-
-	local function endRunner()
-		stopRunnerAudio()
-		runner = nil
-		nextRunnerAt = now() + randomBetween(RUN.COOLDOWN)
-	end
-
-	function updateRunner(dt: number)
-		-- Modo de prueba: workspace:SetAttribute("PruebaCorredor", true) -> viene ya
-		if workspace:GetAttribute("PruebaCorredor") then
-			workspace:SetAttribute("PruebaCorredor", nil)
-			if not runner then
-				spawnRunner()
-			end
-		end
-		local t = now()
-		if not runner then
-			if state.step >= RUN.MIN_STEPS and t >= nextRunnerAt and not state.move and not calmZone() then
-				if not spawnRunner() then
-					nextRunnerAt = t + 3
-				end
-			end
-			return
-		end
-		local r = runner
-		r.x -= RUN.START_AHEAD / RUN.WARNING * dt
-		-- llegó a donde estás
-		if not r.passed and r.x <= state.x + 0.4 then
-			if isPlayerHidden() then
-				r.passed = true
-				playSound(RUN.SOUNDS.Pasa, 1, 1)
-			else
-				killPlayer("corredor")
-				return
-			end
-		end
-		-- pasos corriendo: suenan desde que aparece, más fuertes cuanto más cerca
-		local dist = math.abs(r.x - state.x)
-		if t >= r.nextStep then
-			playRunnerStep(dist)
-			r.stepIndex += 1
-			r.nextStep = t + 0.26 + (r.stepIndex % 2) * 0.03
-		end
-		updateRunnerAudio(dist)
-		if r.x < state.x - 8 then
-			endRunner() -- ya se fue lejos por detrás
-		end
-	end
-
-	function updateRunnerVisual()
-		local r = runner
-		if not r then
-			runPart.Parent = nil
-			return
-		end
-		local dir = viewBasis()
-		local forward = (Vector2.new(r.x, CY + 0.5) - Vector2.new(state.x, state.y)):Dot(dir)
-		if forward < 0.2 then
-			runPart.Parent = nil
-			return
-		end
-		local camPos = camera.CFrame.Position
-		local bounce = math.abs(math.sin(now() * 1000 / 130)) * 0.05 * Config.WALL_HEIGHT -- trote
-		local bottom = RUN.ELEVATION * Config.WALL_HEIGHT + state.bob - bounce
-		local pos = Vector3.new(r.x * C, bottom + runHeight / 2, (CY + 0.5) * C)
-		runPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
-		runPart.Parent = workspace
-		runImg.ImageRectOffset = runnerFrameOffset(runnerFrameIndex())
-		-- se lo ve venir de lejos: la niebla lo oscurece menos que al resto
-		local darkness = math.min(0.9, forward / (Lighting.FogEnd / C) * 0.5)
-		local level = math.round(darkness * 40) / 40
-		runImg.ImageColor3 = Color3.new(1 - level, 1 - level, 1 - level)
-	end
-end -- esconderse y Corredor
-
-
--- ─────────────────────────────────────────────────────────────
--- Una tarjeta con imagen que siempre mira a la cámara (para el Niño, etc.)
--- ─────────────────────────────────────────────────────────────
-local function billboardCard(name: string, canvas: Vector2)
-	local part = Instance.new("Part")
-	part.Name = name
-	part.Anchored = true
-	part.CanCollide = false
-	part.CanQuery = false
-	part.CanTouch = false
-	part.CastShadow = false
-	part.Transparency = 1
-	local gui = Instance.new("SurfaceGui")
-	gui.Face = Enum.NormalId.Front
-	gui.LightInfluence = 0
-	gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-	gui.CanvasSize = canvas
-	gui.Parent = part
-	local img = Instance.new("ImageLabel")
-	img.BackgroundTransparency = 1
-	img.Size = UDim2.fromScale(1, 1)
-	img.Parent = gui
-	return part, img, gui
-end
-
-local function shadeFor(level: number): Color3
-	local l = math.round(level * 40) / 40
-	return Color3.new(1 - l, 1 - l, 1 - l)
-end
-
--- ─────────────────────────────────────────────────────────────
--- EL NIÑO
--- Muy de vez en cuando, cuando adelante hay dos huecos enfrentados, se lo ve
--- A LO LEJOS cruzar el pasillo de un hueco al otro. A mitad de camino se
--- detiene un momento, de frente, y después sigue. Si te acercás demasiado,
--- termina de cruzar rápido y desaparece. No mata.
--- ─────────────────────────────────────────────────────────────
-local NINO = Config.NINO
-local kid, nextKidAt, updateKid, updateKidVisual, stopKidAudio, kidRolledColumns
-do
-	kid = nil
-	nextKidAt = now() + randomBetween(NINO.COOLDOWN)
-	kidRolledColumns = {} -- cruces ya sorteados (cada uno se sortea una sola vez)
-	local KS = NINO.SHEET
-	local kidHeight = NINO.HEIGHT * Config.WALL_HEIGHT
-	local kidPart, kidImg = billboardCard("Nino", Vector2.new(KS.w, KS.h))
-	kidPart.Size = Vector3.new(kidHeight * KS.w / KS.h, kidHeight, 0.05)
-	kidImg.ImageRectSize = Vector2.new(KS.w, KS.h)
-	local kidSound = soundPoint("SonidoNino")
-	local kidAudio = nil
-
-	local function kidFrame(): number
-		return math.floor(now() * 1000 / KS.frameMs) % KS.frames
-	end
-
-	local function kidCloseness(): number
-		if not kid then
-			return 0
-		end
-		return math.max(0.15, 1 - math.abs(kid.cellX + 0.5 - state.x) / 14)
-	end
-
-	function stopKidAudio()
-		kidAudio = nil -- los sonidos sueltos terminan solos
-	end
-
-	local function findKidCrossing(): number?
-		local px = math.floor(state.x)
-		for cx = px + NINO.DISTANCE[1], px + NINO.DISTANCE[2] do
-			if
-				Corridor.isNicheColumn(cx)
-				and Corridor.tileAt(cx, CY - 1) ~= "#"
-				and Corridor.tileAt(cx, CY + 1) ~= "#"
-			then
-				return cx
-			end
-		end
-		return nil
-	end
-
-	local function spawnKid(cx: number)
-		local leftToRight = math.random() < 0.5
-		kid = {
-			cellX = cx,
-			y = if leftToRight then CY - 0.5 else CY + 1.5, -- empieza en el centro de un hueco
-			dir = if leftToRight then 1 else -1, -- +1: de izquierda a derecha mirando adelante
-			phase = "cruza", -- cruza -> quieto (en el medio) -> sigue
-			pauseLeft = NINO.PAUSE,
-			hurry = false,
-			lastFrame = -1,
-		}
-		workspace:SetAttribute("PruebaNinoEn", cx) -- modo de prueba
-		kidAudio = { nextHum = now() + 0.3, nextGiggle = now() + 1.4 }
-	end
-
-	local function kidSay(id: string)
-		pointOneShot(kidSound, id, 0.9 * kidCloseness())
-	end
-
-	function updateKid(dt: number)
-		-- Modo de prueba: workspace:SetAttribute("PruebaNino", 40) -> cruza en el primer
-		-- cruce de huecos desde esa columna
-		local forced = workspace:GetAttribute("PruebaNino")
-		if typeof(forced) == "number" then
-			workspace:SetAttribute("PruebaNino", nil)
-			for cx = math.floor(forced), math.floor(forced) + 300 do
-				if Corridor.isNicheColumn(cx) and Corridor.tileAt(cx, CY - 1) ~= "#" and Corridor.tileAt(cx, CY + 1) ~= "#" then
-					spawnKid(cx)
-					break
-				end
-			end
-		end
-		local t = now()
-		if not kid then
-			if state.step < NINO.MIN_STEPS or t < nextKidAt or calmZone() then
-				return
-			end
-			local cx = findKidCrossing()
-			if cx == nil or kidRolledColumns[cx] then
-				return
-			end
-			kidRolledColumns[cx] = true
-			if math.random() >= NINO.CHANCE then
-				return
-			end
-			for _, it in items do
-				if not it.picked and it.cellX == cx then
+				k.y += k.dir * speed * dt
+				if (k.dir > 0 and k.y >= target) or (k.dir < 0 and k.y <= target) then
+					stopKidAudio()
+					kid = nil
+					nextKidAt = t + randomBetween(NINO.COOLDOWN)
 					return
 				end
 			end
-			if entity and entity.cellX == cx then
-				return
-			end
-			spawnKid(cx)
-			return
-		end
-		local k = kid
-		local distance = k.cellX + 0.5 - state.x
-		if not k.hurry and distance < 2.5 then
-			k.hurry = true -- te acercaste: se va rápido
-			if k.phase == "quieto" then
-				k.phase = "sigue"
-			end
-		end
-		-- se arrastra: avanza a tirones, con cada brazada del GIF
-		local pull = 0.25 + 1.5 * math.max(0, math.sin(kidFrame() / KS.frames * math.pi * 4)) ^ 2
-		local speed = NINO.SPEED * pull * (if k.hurry then 3 else 1)
-		local middle = CY + 0.5
-		local target = if k.dir > 0 then CY + 1.5 else CY - 0.5
-		if k.phase == "cruza" then
-			k.y += k.dir * speed * dt
-			if (k.dir > 0 and k.y >= middle) or (k.dir < 0 and k.y <= middle) then
-				k.y = middle
-				k.phase = if k.hurry then "sigue" else "quieto"
-				if not k.hurry then
-					task.delay(0.1, function()
-						if kid == k then
-							kidSay(NINO.SOUNDS.Carcajada)
-						end
-					end)
+			kidSound.Position = Vector3.new((k.cellX + 0.5) * C, Config.EYE_HEIGHT, k.y * C)
+			-- pasitos al ritmo del balanceo (no pisa mientras está quieto)
+			local frameIndex = kidFrame()
+			if frameIndex ~= k.lastFrame then
+				k.lastFrame = frameIndex
+				if k.phase ~= "quieto" and table.find(KS.stepFrames, frameIndex) then
+					local c = kidCloseness()
+					local list = RUN.SOUNDS.Pasos
+					playSound(list[math.random(1, #list)], math.min(1, 0.08 + 0.4 * c * c), 1.35 + math.random() * 0.15)
 				end
 			end
-		elseif k.phase == "quieto" then
-			k.pauseLeft -= dt
-			if k.pauseLeft <= 0 then
-				k.phase = "sigue"
-			end
-		else
-			k.y += k.dir * speed * dt
-			if (k.dir > 0 and k.y >= target) or (k.dir < 0 and k.y <= target) then
-				stopKidAudio()
-				kid = nil
-				nextKidAt = t + randomBetween(NINO.COOLDOWN)
-				return
-			end
-		end
-		kidSound.Position = Vector3.new((k.cellX + 0.5) * C, Config.EYE_HEIGHT, k.y * C)
-		-- pasitos al ritmo del balanceo (no pisa mientras está quieto)
-		local frameIndex = kidFrame()
-		if frameIndex ~= k.lastFrame then
-			k.lastFrame = frameIndex
-			if k.phase ~= "quieto" and table.find(KS.stepFrames, frameIndex) then
-				local c = kidCloseness()
-				local list = RUN.SOUNDS.Pasos
-				playSound(list[math.random(1, #list)], math.min(1, 0.08 + 0.4 * c * c), 1.35 + math.random() * 0.15)
-			end
-		end
-		-- tarareo (mientras camina) y risitas que se frenan
-		local a = kidAudio
-		if a then
-			if k.phase ~= "quieto" and t >= a.nextHum then
-				local list = NINO.SOUNDS.Tarareos
-				kidSay(list[math.random(1, #list)])
-				a.nextHum = t + 2.6 + math.random() * 1.2
-			end
-			if t >= a.nextGiggle then
-				local list = NINO.SOUNDS.Risitas
-				kidSay(list[math.random(1, #list)])
-				a.nextGiggle = t + 1.8 + math.random() * 2
-			end
-		end
-	end
-
-	function updateKidVisual()
-		local k = kid
-		if not k then
-			kidPart.Parent = nil
-			return
-		end
-		local dir = viewBasis()
-		local forward = (Vector2.new(k.cellX + 0.5, k.y) - Vector2.new(state.x, state.y)):Dot(dir)
-		if forward < 0.3 then
-			kidPart.Parent = nil
-			return
-		end
-		local camPos = camera.CFrame.Position
-		local pos = Vector3.new((k.cellX + 0.5) * C, kidHeight / 2 + state.bob, k.y * C)
-		kidPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
-		kidPart.Parent = workspace
-		local frameIndex = if k.phase == "quieto" then 0 else kidFrame() -- quieto: cuadro fijo, de frente
-		local col = frameIndex % KS.columns
-		if k.dir > 0 then
-			-- la hoja espejada tiene cada cuadro dado vuelta dentro de su lugar
-			kidImg.Image = NINO.IMAGE_MIRROR
-		else
-			kidImg.Image = NINO.IMAGE
-		end
-		kidImg.ImageRectOffset = Vector2.new(col * KS.w, math.floor(frameIndex / KS.columns) * KS.h)
-		kidImg.ImageColor3 = shadeFor(math.min(0.85, forward / (Lighting.FogEnd / C) * 0.55))
-	end
-end -- Niño
-
--- ─────────────────────────────────────────────────────────────
--- ALUCINACIONES
--- Desde el paso 200, cada tanto una cara aparece al fondo del pasillo
--- parpadeando en la oscuridad y de golpe se te tira encima con un susto corto
--- y apagado. No matan: solo incomodan.
--- ─────────────────────────────────────────────────────────────
-local ALU = Config.ALUCINACION
-local hallu, nextHalluAt, updateHallucination, updateHallucinationVisual, stopHallucination
-do
-	hallu = nil
-	nextHalluAt = now() + randomBetween(ALU.COOLDOWN)
-	local haluHeight = ALU.SIZE * Config.WALL_HEIGHT
-	local haluPart, haluImg = billboardCard("Alucinacion", Vector2.new(208, 288))
-	haluPart.Size = Vector3.new(haluHeight * ALU.ASPECT, haluHeight, 0.05)
-	haluImg.Image = ALU.IMAGE
-	haluImg.ImageColor3 = shadeFor(0.2)
-
-	-- el susto va en pantalla, por encima del juego
-	local scareGui = screenGui("Alucinacion", 8)
-	local scareView = frame(scareGui, BLACK, 1)
-	scareView.ClipsDescendants = true
-	local dim = frame(scareView, BLACK, 0.45)
-	dim.Size = UDim2.fromScale(1, 1)
-	local face = Instance.new("ImageLabel")
-	face.BackgroundTransparency = 1
-	face.Image = ALU.IMAGE
-	face.ImageColor3 = shadeFor(0.12)
-	face.AnchorPoint = Vector2.new(0.5, 0.5)
-	face.Parent = scareView
-	local redEdge = Instance.new("ImageLabel")
-	redEdge.BackgroundTransparency = 1
-	redEdge.Image = Config.IMAGES.Vineta
-	redEdge.ImageColor3 = Color3.fromRGB(90, 0, 0)
-	redEdge.ImageTransparency = 0.45
-	redEdge.Size = UDim2.fromScale(1, 1)
-	redEdge.Parent = scareView
-	local lines = {}
-	for i = 1, 46 do
-		local l = frame(scareView, Color3.new(1, 1, 1), 1)
-		l.Size = UDim2.new(1, 0, 0, 1)
-		l.ZIndex = 2
-		lines[i] = l
-	end
-	local omenSound = nil
-
-	local function halluStatic(amount: number)
-		for _, l in lines do
-			l.Visible = amount > 0.01
-			if l.Visible then
-				local shade = if math.random() < 0.5 then 1 else 0
-				l.BackgroundColor3 = Color3.new(shade, shade, shade)
-				l.Position = UDim2.fromOffset(0, math.random() * viewH)
-				l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 3)
-				l.BackgroundTransparency = 1 - amount * math.random()
-			end
-		end
-	end
-
-	function stopHallucination()
-		if omenSound then
-			omenSound:Stop()
-			omenSound:Destroy()
-			omenSound = nil
-		end
-		hallu = nil
-	end
-
-	local function spawnHallucination()
-		hallu = { phase = "presagio", t = 0, omen = randomBetween(ALU.OMEN), x = state.x + ALU.DISTANCE }
-		omenSound = Instance.new("Sound")
-		omenSound.SoundId = ALU.SOUNDS.Presagio
-		omenSound.Volume = 1
-		omenSound.Parent = camera
-		omenSound:Play()
-	end
-
-	function updateHallucination(dt: number)
-		if workspace:GetAttribute("PruebaAlucinacion") then
-			workspace:SetAttribute("PruebaAlucinacion", nil)
-			stopHallucination()
-			spawnHallucination()
-		end
-		local t = now()
-		if not hallu then
-			if state.step < ALU.MIN_STEPS or t < nextHalluAt or calmZone() or runner then
-				return
-			end
-			nextHalluAt = t + randomBetween(ALU.COOLDOWN)
-			spawnHallucination()
-			return
-		end
-		local h = hallu
-		h.t += dt
-		if h.phase == "presagio" then
-			if runner then
-				stopHallucination() -- el Corredor tiene prioridad
-				return
-			end
-			h.x = math.max(h.x, state.x + 5) -- no se la puede alcanzar
-			if h.t >= h.omen then
-				if omenSound then
-					omenSound:Stop()
+			-- tarareo (mientras camina) y risitas que se frenan
+			local a = kidAudio
+			if a then
+				if k.phase ~= "quieto" and t >= a.nextHum then
+					local list = NINO.SOUNDS.Tarareos
+					kidSay(list[math.random(1, #list)])
+					a.nextHum = t + 2.6 + math.random() * 1.2
 				end
-				h.phase = "ataque"
-				h.t = 0
-				playSound(ALU.SOUNDS.Ataque, 1, 1)
+				if t >= a.nextGiggle then
+					local list = NINO.SOUNDS.Risitas
+					kidSay(list[math.random(1, #list)])
+					a.nextGiggle = t + 1.8 + math.random() * 2
+				end
 			end
-		elseif h.phase == "ataque" then
-			if h.t >= ALU.ATTACK then
-				h.phase = "resaca"
-				h.t = 0
-			end
-		elseif h.t >= ALU.AFTER then
-			stopHallucination()
 		end
-	end
 
-	function updateHallucinationVisual()
-		local h = hallu
-		scareGui.Enabled = h ~= nil and h.phase ~= "presagio"
-		scareView.Position = view.Position
-		scareView.Size = view.Size
-		if not h then
-			haluPart.Parent = nil
-			return
-		end
-		if h.phase == "presagio" then
-			-- al fondo, solo mirando adelante; aparece y desaparece de a cortes
-			local flick = math.floor(h.t * 14)
+		function updateKidVisual()
+			local k = kid
+			if not k then
+				kidPart.Parent = nil
+				return
+			end
 			local dir = viewBasis()
-			local forward = (Vector2.new(h.x, CY + 0.5) - Vector2.new(state.x, state.y)):Dot(dir)
-			if state.lookTarget ~= 0 or Corridor.hash(flick, 77) < 0.28 or forward < 0.5 then
+			local forward = (Vector2.new(k.cellX + 0.5, k.y) - Vector2.new(state.x, state.y)):Dot(dir)
+			if forward < 0.3 then
+				kidPart.Parent = nil
+				return
+			end
+			local camPos = camera.CFrame.Position
+			local pos = Vector3.new((k.cellX + 0.5) * C, kidHeight / 2 + state.bob, k.y * C)
+			kidPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+			kidPart.Parent = workspace
+			local frameIndex = if k.phase == "quieto" then 0 else kidFrame() -- quieto: cuadro fijo, de frente
+			local col = frameIndex % KS.columns
+			if k.dir > 0 then
+				-- la hoja espejada tiene cada cuadro dado vuelta dentro de su lugar
+				kidImg.Image = NINO.IMAGE_MIRROR
+			else
+				kidImg.Image = NINO.IMAGE
+			end
+			kidImg.ImageRectOffset = Vector2.new(col * KS.w, math.floor(frameIndex / KS.columns) * KS.h)
+			kidImg.ImageColor3 = shadeFor(math.min(0.85, forward / (Lighting.FogEnd / C) * 0.55))
+		end
+	end -- Niño
+
+	-- ─────────────────────────────────────────────────────────────
+	-- ALUCINACIONES
+	-- Desde el paso 200, cada tanto una cara aparece al fondo del pasillo
+	-- parpadeando en la oscuridad y de golpe se te tira encima con un susto corto
+	-- y apagado. No matan: solo incomodan.
+	-- ─────────────────────────────────────────────────────────────
+	local ALU = Config.ALUCINACION
+	local hallu, nextHalluAt, updateHallucination, updateHallucinationVisual, stopHallucination
+	do
+		hallu = nil
+		nextHalluAt = now() + randomBetween(ALU.COOLDOWN)
+		local haluHeight = ALU.SIZE * Config.WALL_HEIGHT
+		local haluPart, haluImg = billboardCard("Alucinacion", Vector2.new(208, 288))
+		haluPart.Size = Vector3.new(haluHeight * ALU.ASPECT, haluHeight, 0.05)
+		haluImg.Image = ALU.IMAGE
+		haluImg.ImageColor3 = shadeFor(0.2)
+
+		-- el susto va en pantalla, por encima del juego
+		local scareGui = screenGui("Alucinacion", 8)
+		local scareView = frame(scareGui, BLACK, 1)
+		scareView.ClipsDescendants = true
+		local dim = frame(scareView, BLACK, 0.45)
+		dim.Size = UDim2.fromScale(1, 1)
+		local face = Instance.new("ImageLabel")
+		face.BackgroundTransparency = 1
+		face.Image = ALU.IMAGE
+		face.ImageColor3 = shadeFor(0.12)
+		face.AnchorPoint = Vector2.new(0.5, 0.5)
+		face.Parent = scareView
+		local redEdge = Instance.new("ImageLabel")
+		redEdge.BackgroundTransparency = 1
+		redEdge.Image = Config.IMAGES.Vineta
+		redEdge.ImageColor3 = Color3.fromRGB(90, 0, 0)
+		redEdge.ImageTransparency = 0.45
+		redEdge.Size = UDim2.fromScale(1, 1)
+		redEdge.Parent = scareView
+		local lines = {}
+		for i = 1, 46 do
+			local l = frame(scareView, Color3.new(1, 1, 1), 1)
+			l.Size = UDim2.new(1, 0, 0, 1)
+			l.ZIndex = 2
+			lines[i] = l
+		end
+		local omenSound = nil
+
+		local function halluStatic(amount: number)
+			for _, l in lines do
+				l.Visible = amount > 0.01
+				if l.Visible then
+					local shade = if math.random() < 0.5 then 1 else 0
+					l.BackgroundColor3 = Color3.new(shade, shade, shade)
+					l.Position = UDim2.fromOffset(0, math.random() * viewH)
+					l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 3)
+					l.BackgroundTransparency = 1 - amount * math.random()
+				end
+			end
+		end
+
+		function stopHallucination()
+			if omenSound then
+				omenSound:Stop()
+				omenSound:Destroy()
+				omenSound = nil
+			end
+			hallu = nil
+		end
+
+		local function spawnHallucination()
+			hallu = { phase = "presagio", t = 0, omen = randomBetween(ALU.OMEN), x = state.x + ALU.DISTANCE }
+			omenSound = Instance.new("Sound")
+			omenSound.SoundId = ALU.SOUNDS.Presagio
+			omenSound.Volume = 1
+			omenSound.Parent = camera
+			omenSound:Play()
+		end
+
+		function updateHallucination(dt: number)
+			if workspace:GetAttribute("PruebaAlucinacion") then
+				workspace:SetAttribute("PruebaAlucinacion", nil)
+				stopHallucination()
+				spawnHallucination()
+			end
+			local t = now()
+			if not hallu then
+				if state.step < ALU.MIN_STEPS or t < nextHalluAt or calmZone() or runner then
+					return
+				end
+				nextHalluAt = t + randomBetween(ALU.COOLDOWN)
+				spawnHallucination()
+				return
+			end
+			local h = hallu
+			h.t += dt
+			if h.phase == "presagio" then
+				if runner then
+					stopHallucination() -- el Corredor tiene prioridad
+					return
+				end
+				h.x = math.max(h.x, state.x + 5) -- no se la puede alcanzar
+				if h.t >= h.omen then
+					if omenSound then
+						omenSound:Stop()
+					end
+					h.phase = "ataque"
+					h.t = 0
+					playSound(ALU.SOUNDS.Ataque, 1, 1)
+				end
+			elseif h.phase == "ataque" then
+				if h.t >= ALU.ATTACK then
+					h.phase = "resaca"
+					h.t = 0
+				end
+			elseif h.t >= ALU.AFTER then
+				stopHallucination()
+			end
+		end
+
+		function updateHallucinationVisual()
+			local h = hallu
+			scareGui.Enabled = h ~= nil and h.phase ~= "presagio"
+			scareView.Position = view.Position
+			scareView.Size = view.Size
+			if not h then
 				haluPart.Parent = nil
 				return
 			end
-			local jitter = (Corridor.hash(flick, 78) - 0.5) * Config.WALL_HEIGHT * 0.04
-			local camPos = camera.CFrame.Position
-			local pos = Vector3.new(h.x * C, Config.EYE_HEIGHT + state.bob - 0.06 * Config.WALL_HEIGHT, (CY + 0.5) * C + jitter)
-			haluPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
-			haluPart.Parent = workspace
-			return
+			if h.phase == "presagio" then
+				-- al fondo, solo mirando adelante; aparece y desaparece de a cortes
+				local flick = math.floor(h.t * 14)
+				local dir = viewBasis()
+				local forward = (Vector2.new(h.x, CY + 0.5) - Vector2.new(state.x, state.y)):Dot(dir)
+				if state.lookTarget ~= 0 or Corridor.hash(flick, 77) < 0.28 or forward < 0.5 then
+					haluPart.Parent = nil
+					return
+				end
+				local jitter = (Corridor.hash(flick, 78) - 0.5) * Config.WALL_HEIGHT * 0.04
+				local camPos = camera.CFrame.Position
+				local pos = Vector3.new(h.x * C, Config.EYE_HEIGHT + state.bob - 0.06 * Config.WALL_HEIGHT, (CY + 0.5) * C + jitter)
+				haluPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+				haluPart.Parent = workspace
+				return
+			end
+			haluPart.Parent = nil
+			if h.phase == "ataque" then
+				-- la cara se te tira encima, tiembla y se corta de golpe
+				local k = h.t / ALU.ATTACK
+				local grow = math.min(1, h.t / 0.09)
+				local scale = 0.35 + grow * 0.75 + k * 0.08
+				local hgt = viewH * scale * 1.15
+				local sx = (math.random() - 0.5) * 14 * (1 - k * 0.5) * (viewH / 450)
+				local sy = (math.random() - 0.5) * 10 * (1 - k * 0.5) * (viewH / 450)
+				dim.Visible = true
+				redEdge.Visible = true
+				face.Visible = math.random() > 0.18 -- en algunos cuadros no está
+				face.Size = UDim2.fromOffset(hgt * ALU.ASPECT, hgt)
+				face.Position = UDim2.fromOffset(viewW / 2 + sx, viewH * 0.52 + sy)
+				halluStatic(0.22)
+			else
+				dim.Visible = false
+				redEdge.Visible = false
+				face.Visible = false
+				halluStatic(0.18 * (1 - h.t / ALU.AFTER))
+			end
 		end
-		haluPart.Parent = nil
-		if h.phase == "ataque" then
-			-- la cara se te tira encima, tiembla y se corta de golpe
-			local k = h.t / ALU.ATTACK
-			local grow = math.min(1, h.t / 0.09)
-			local scale = 0.35 + grow * 0.75 + k * 0.08
-			local hgt = viewH * scale * 1.15
-			local sx = (math.random() - 0.5) * 14 * (1 - k * 0.5) * (viewH / 450)
-			local sy = (math.random() - 0.5) * 10 * (1 - k * 0.5) * (viewH / 450)
-			dim.Visible = true
-			redEdge.Visible = true
-			face.Visible = math.random() > 0.18 -- en algunos cuadros no está
-			face.Size = UDim2.fromOffset(hgt * ALU.ASPECT, hgt)
-			face.Position = UDim2.fromOffset(viewW / 2 + sx, viewH * 0.52 + sy)
-			halluStatic(0.22)
-		else
-			dim.Visible = false
-			redEdge.Visible = false
-			face.Visible = false
-			halluStatic(0.18 * (1 - h.t / ALU.AFTER))
-		end
-	end
-end -- alucinaciones
+	end -- alucinaciones
 
--- ─────────────────────────────────────────────────────────────
--- EL ASALTADOR
--- Se asoma de golpe desde un hueco de adelante con un pequeño screamer.
--- Desde que aparece tenés 5 s para empezar a alumbrarlo (linterna prendida
--- mirando al frente) y tenés que mantenerlo alumbrado 3 s seguidos. Si se
--- pasan los 5 s sin alumbrarlo, te mata.
--- ─────────────────────────────────────────────────────────────
-local ASA = Config.ASALTADOR
-local asalt, nextAsaltAt, updateAsaltador, updateAsaltadorVisual, stopAsaltador, asaltFrameOffset
-do
-	asalt = nil
-	nextAsaltAt = now() + randomBetween(ASA.COOLDOWN)
-	local AS = ASA.SHEET
-	local STRIPS = 24
-	local asaHeight = ASA.HEIGHT * Config.WALL_HEIGHT
-	local asaPart = Instance.new("Part")
-	asaPart.Name = "Asaltador"
-	asaPart.Anchored = true
-	asaPart.CanCollide = false
-	asaPart.CanQuery = false
-	asaPart.CanTouch = false
-	asaPart.CastShadow = false
-	asaPart.Transparency = 1
-	asaPart.Size = Vector3.new(asaHeight * AS.w / AS.h, asaHeight, 0.05)
-	local asaGui = Instance.new("SurfaceGui")
-	asaGui.Face = Enum.NormalId.Front
-	asaGui.LightInfluence = 0
-	asaGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-	asaGui.CanvasSize = Vector2.new(AS.w * 4, AS.h * 4)
-	asaGui.Parent = asaPart
-	local strips = {}
-	for i = 0, STRIPS - 1 do
-		local img = Instance.new("ImageLabel")
-		img.BackgroundTransparency = 1
-		img.BorderSizePixel = 0
-		img.Image = ASA.IMAGE
-		img.ImageRectSize = Vector2.new(AS.w / STRIPS, AS.h)
-		img.Size = UDim2.fromScale(1 / STRIPS, 1)
-		img.Position = UDim2.fromScale(i / STRIPS, 0)
-		img.Parent = asaGui
-		strips[i + 1] = img
-	end
-
-	-- screamer al aparecer y aviso mientras corre el tiempo (en pantalla)
-	local overGui = screenGui("Asaltador", 9)
-	local overView = frame(overGui, BLACK, 1)
-	overView.ClipsDescendants = true
-	local popImg = Instance.new("ImageLabel")
-	popImg.BackgroundTransparency = 1
-	popImg.Image = ASA.IMAGE
-	popImg.ImageRectSize = Vector2.new(AS.w, AS.h)
-	popImg.AnchorPoint = Vector2.new(0.5, 0.5)
-	popImg.Parent = overView
-	local warnEdge = Instance.new("ImageLabel")
-	warnEdge.BackgroundTransparency = 1
-	warnEdge.Image = Config.IMAGES.Vineta
-	warnEdge.ImageColor3 = Color3.fromRGB(120, 0, 0)
-	warnEdge.Size = UDim2.fromScale(1, 1)
-	warnEdge.Parent = overView
-	local warnText = label(overView, "", 20)
-	warnText.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
-	warnText.AnchorPoint = Vector2.new(0.5, 0.8)
-	warnText.TextStrokeTransparency = 1
-	local waitSound = nil
-
-	function asaltFrameOffset(index: number): Vector2
-		return Vector2.new((index % AS.columns) * AS.w, math.floor(index / AS.columns) * AS.h)
-	end
-
-	local function asaltFrame(): number
-		return math.floor(now() * 1000 / AS.frameMs) % AS.frames
-	end
-
-	function stopAsaltador()
-		if waitSound then
-			waitSound:Stop()
-			waitSound:Destroy()
-			waitSound = nil
-		end
+	-- ─────────────────────────────────────────────────────────────
+	-- EL ASALTADOR
+	-- Se asoma de golpe desde un hueco de adelante con un pequeño screamer.
+	-- Desde que aparece tenés 5 s para empezar a alumbrarlo (linterna prendida
+	-- mirando al frente) y tenés que mantenerlo alumbrado 3 s seguidos. Si se
+	-- pasan los 5 s sin alumbrarlo, te mata.
+	-- ─────────────────────────────────────────────────────────────
+	local ASA = Config.ASALTADOR
+	local asalt, nextAsaltAt, updateAsaltador, updateAsaltadorVisual, stopAsaltador, asaltFrameOffset
+	do
 		asalt = nil
-	end
-
-	local function spawnAsaltador(): boolean
-		if asalt or runner or state.hide then
-			return false
+		nextAsaltAt = now() + randomBetween(ASA.COOLDOWN)
+		local AS = ASA.SHEET
+		local STRIPS = 24
+		local asaHeight = ASA.HEIGHT * Config.WALL_HEIGHT
+		local asaPart = Instance.new("Part")
+		asaPart.Name = "Asaltador"
+		asaPart.Anchored = true
+		asaPart.CanCollide = false
+		asaPart.CanQuery = false
+		asaPart.CanTouch = false
+		asaPart.CastShadow = false
+		asaPart.Transparency = 1
+		asaPart.Size = Vector3.new(asaHeight * AS.w / AS.h, asaHeight, 0.05)
+		local asaGui = Instance.new("SurfaceGui")
+		asaGui.Face = Enum.NormalId.Front
+		asaGui.LightInfluence = 0
+		asaGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		asaGui.CanvasSize = Vector2.new(AS.w * 4, AS.h * 4)
+		asaGui.Parent = asaPart
+		local strips = {}
+		for i = 0, STRIPS - 1 do
+			local img = Instance.new("ImageLabel")
+			img.BackgroundTransparency = 1
+			img.BorderSizePixel = 0
+			img.Image = ASA.IMAGE
+			img.ImageRectSize = Vector2.new(AS.w / STRIPS, AS.h)
+			img.Size = UDim2.fromScale(1 / STRIPS, 1)
+			img.Position = UDim2.fromScale(i / STRIPS, 0)
+			img.Parent = asaGui
+			strips[i + 1] = img
 		end
-		local px = math.floor(state.x)
-		local options = {}
-		for cx = px + ASA.DISTANCE[1], px + ASA.DISTANCE[2] do
-			if Corridor.isNicheColumn(cx) and not (entity and entity.cellX == cx) then
-				for _, row in { CY - 1, CY + 1 } do
-					if Corridor.tileAt(cx, row) ~= "#" then
-						table.insert(options, { cx = cx, row = row })
+
+		-- screamer al aparecer y aviso mientras corre el tiempo (en pantalla)
+		local overGui = screenGui("Asaltador", 9)
+		local overView = frame(overGui, BLACK, 1)
+		overView.ClipsDescendants = true
+		local popImg = Instance.new("ImageLabel")
+		popImg.BackgroundTransparency = 1
+		popImg.Image = ASA.IMAGE
+		popImg.ImageRectSize = Vector2.new(AS.w, AS.h)
+		popImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		popImg.Parent = overView
+		local warnEdge = Instance.new("ImageLabel")
+		warnEdge.BackgroundTransparency = 1
+		warnEdge.Image = Config.IMAGES.Vineta
+		warnEdge.ImageColor3 = Color3.fromRGB(120, 0, 0)
+		warnEdge.Size = UDim2.fromScale(1, 1)
+		warnEdge.Parent = overView
+		local warnText = label(overView, "", 20)
+		warnText.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		warnText.AnchorPoint = Vector2.new(0.5, 0.8)
+		warnText.TextStrokeTransparency = 1
+		local waitSound = nil
+
+		function asaltFrameOffset(index: number): Vector2
+			return Vector2.new((index % AS.columns) * AS.w, math.floor(index / AS.columns) * AS.h)
+		end
+
+		local function asaltFrame(): number
+			return math.floor(now() * 1000 / AS.frameMs) % AS.frames
+		end
+
+		function stopAsaltador()
+			if waitSound then
+				waitSound:Stop()
+				waitSound:Destroy()
+				waitSound = nil
+			end
+			asalt = nil
+		end
+
+		local function spawnAsaltador(): boolean
+			if asalt or runner or state.hide then
+				return false
+			end
+			local px = math.floor(state.x)
+			local options = {}
+			for cx = px + ASA.DISTANCE[1], px + ASA.DISTANCE[2] do
+				if Corridor.isNicheColumn(cx) and not (entity and entity.cellX == cx) then
+					for _, row in { CY - 1, CY + 1 } do
+						if Corridor.tileAt(cx, row) ~= "#" then
+							table.insert(options, { cx = cx, row = row })
+						end
+					end
+				end
+			end
+			if #options == 0 then
+				return false
+			end
+			local o = options[math.random(1, #options)]
+			asalt = { cellX = o.cx, row = o.row, t = 0, lit = 0, phase = "acecha", leave = 0, caught = false }
+			playSound(ASA.SOUNDS.Pop, 1, 1)
+			waitSound = Instance.new("Sound")
+			waitSound.SoundId = ASA.SOUNDS.Espera
+			waitSound.Volume = 1
+			waitSound.Parent = camera
+			waitSound:Play()
+			return true
+		end
+
+		local function asaltIsLit(): boolean
+			if not asalt or not flashlight.on then
+				return false
+			end
+			if state.lookTarget ~= 0 or math.abs(state.lookOffset) > 0.5 then
+				return false -- hay que mirarlo de frente
+			end
+			return asalt.cellX + 0.5 > state.x
+		end
+
+		function updateAsaltador(dt: number)
+			if workspace:GetAttribute("PruebaAsaltador") then
+				workspace:SetAttribute("PruebaAsaltador", nil)
+				stopAsaltador()
+				spawnAsaltador()
+			end
+			local t = now()
+			if not asalt then
+				if state.step < ASA.MIN_STEPS or t < nextAsaltAt or calmZone() then
+					return
+				end
+				if not spawnAsaltador() then
+					nextAsaltAt = t + 1.5 -- no había hueco: probar en un rato
+					return
+				end
+				nextAsaltAt = t + randomBetween(ASA.COOLDOWN)
+				return
+			end
+			local a = asalt
+			a.t += dt
+			if a.phase == "se_va" then
+				a.leave += dt
+				if a.leave >= 0.6 then
+					stopAsaltador()
+				end
+				return
+			end
+			-- no se lo puede dejar atrás: se queda en un hueco de adelante
+			if a.cellX + 0.5 < state.x + 1.2 then
+				a.cellX = math.floor(state.x) + 2
+			end
+			if asaltIsLit() then
+				a.caught = true -- lo alumbraste antes de los 5 s: ya no te puede matar
+				a.lit += dt
+				if a.lit >= ASA.LIGHT_NEEDED then
+					a.phase = "se_va"
+					a.leave = 0
+					if waitSound then
+						waitSound:Stop()
+					end
+					playSound(BOB.SOUNDS.Desaparecer, 1, 1)
+					return
+				end
+			elseif not a.caught and a.t >= ASA.DEADLINE then
+				killPlayer("asaltador")
+				return
+			end
+			if waitSound then
+				waitSound.Volume = if a.caught then 0.5 else 1
+			end
+		end
+
+		function updateAsaltadorVisual()
+			local a = asalt
+			overGui.Enabled = a ~= nil
+			overView.Position = view.Position
+			overView.Size = view.Size
+			if not a then
+				asaPart.Parent = nil
+				return
+			end
+			local frameOffset = asaltFrameOffset(asaltFrame())
+			-- asomado desde el borde del hueco, al costado del pasillo
+			local edge = if a.row < CY then CY + 0.12 else CY + 0.88
+			local dir = viewBasis()
+			local forward = (Vector2.new(a.cellX + 0.5, edge) - Vector2.new(state.x, state.y)):Dot(dir)
+			if forward < 0.3 then
+				asaPart.Parent = nil
+			else
+				local shake = if a.phase == "acecha" then (math.random() - 0.5) * 0.015 * (1 + a.t) * Config.WALL_HEIGHT else 0
+				local camPos = camera.CFrame.Position
+				local pos = Vector3.new((a.cellX + 0.5) * C, Config.EYE_HEIGHT + state.bob - asaHeight * 0.05 + shake, edge * C + shake)
+				asaPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+				asaPart.Parent = workspace
+				local sink = if a.phase == "se_va" then math.min(1, a.leave / 0.6) else 0 -- se deshace de a tiras
+				for i, img in strips do
+					img.ImageRectOffset = frameOffset + Vector2.new((i - 1) * AS.w / STRIPS, 0)
+					img.Visible = not (sink > 0 and Corridor.hash(i - 1, 61) < sink)
+				end
+			end
+			-- screamer al aparecer
+			if a.t < ASA.POP and a.phase == "acecha" then
+				local k = a.t / ASA.POP
+				local h = viewH * (0.9 + k * 0.25)
+				popImg.Visible = true
+				popImg.ImageRectOffset = frameOffset
+				popImg.Size = UDim2.fromOffset(h * AS.w / AS.h, h)
+				popImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 18, viewH / 2 + (math.random() - 0.5) * 12)
+				warnEdge.Visible = false
+				warnText.Visible = false
+				return
+			end
+			popImg.Visible = false
+			if a.phase ~= "acecha" then
+				warnEdge.Visible = false
+				warnText.Visible = false
+				return
+			end
+			-- bordes rojos que laten más rápido a medida que se acaba el tiempo
+			local left = math.max(0, ASA.DEADLINE - a.t)
+			local pulse = 0.5 + 0.5 * math.sin(a.t * (6 + (ASA.DEADLINE - left) * 3))
+			warnEdge.Visible = true
+			warnEdge.ImageTransparency = 1 - (if a.caught then 0.15 else 0.25 + pulse * 0.3)
+			warnText.Visible = true
+			warnText.Position = UDim2.fromOffset(viewW / 2, viewH - 60)
+			if a.caught then
+				warnText.Text = string.format("照らし続けろ… %d", math.ceil(ASA.LIGHT_NEEDED - a.lit))
+				warnText.TextColor3 = Color3.fromRGB(240, 230, 200)
+				warnText.TextTransparency = 0.1
+			else
+				warnText.Text = "照らせ！"
+				warnText.TextColor3 = Color3.fromRGB(200, 20, 20)
+				warnText.TextTransparency = 1 - (0.6 + pulse * 0.4)
+			end
+		end
+	end -- Asaltador
+
+
+	-- ─────────────────────────────────────────────────────────────
+	-- EL MANIQUÍ EN EL PASILLO (desde el paso 1500)
+	-- Se asoma desde un hueco (cabeza y torso, sin pararse en el medio), con un
+	-- travelling de cámara al aparecer. Mientras está no se puede avanzar y el
+	-- Corredor no aparece. Te pregunta si necesitás ayuda: si decís que sí, te da
+	-- un escudo; si ya tenés uno, se ríe. Es el mismo modelo de la web (esferas y
+	-- cápsulas), armado con piezas 3D.
+	-- ─────────────────────────────────────────────────────────────
+	local MAN = Config.MANIQUI
+	local TALK = Config.MANIQUI_TALK
+	local corrMannequin, dialogue, updateCorrMannequin, updateCorrMannequinVisual, removeCorrMannequin
+	local advanceDialogue, chooseDialogue, updateDialogue, updateDialogueVisual, nextCorrMannequinAt
+	do
+		corrMannequin = nil
+		dialogue = nil
+		nextCorrMannequinAt = now() + randomBetween(MAN.COOLDOWN)
+		local met = false -- la primera aparición (paso 1500) ya pasó
+		local lucky = nil -- resultado de la última tirada
+		local U = Config.WALL_HEIGHT * MAN.SCALE -- studs por unidad del modelo
+
+		local SKIN = Color3.fromRGB(176, 166, 148)
+		local BASE = Color3.fromRGB(48, 48, 54)
+		local APRON = Color3.fromRGB(104, 36, 30)
+		local TAG = Color3.fromRGB(200, 193, 174)
+
+		local model = Instance.new("Model")
+		model.Name = "Maniqui"
+		local pool = { e = {}, c = {}, b = {} }
+		local used = { e = 0, c = 0, b = 0 }
+
+		local function newPart(): Part
+			local part = Instance.new("Part")
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CanTouch = false
+			part.CastShadow = false
+			part.Material = Enum.Material.SmoothPlastic
+			part.TopSurface = Enum.SurfaceType.Smooth
+			part.BottomSurface = Enum.SurfaceType.Smooth
+			part.Parent = model
+			return part
+		end
+		local function ellipsoidPart(): Part
+			used.e += 1
+			local part = pool.e[used.e]
+			if not part then
+				part = newPart()
+				local mesh = Instance.new("SpecialMesh")
+				mesh.MeshType = Enum.MeshType.Sphere
+				mesh.Parent = part
+				pool.e[used.e] = part
+			end
+			return part
+		end
+		local function cylinderPart(): Part
+			used.c += 1
+			local part = pool.c[used.c]
+			if not part then
+				part = newPart()
+				part.Shape = Enum.PartType.Cylinder
+				pool.c[used.c] = part
+			end
+			return part
+		end
+		local function ballPart(): Part
+			used.b += 1
+			local part = pool.b[used.b]
+			if not part then
+				part = newPart()
+				part.Shape = Enum.PartType.Ball
+				pool.b[used.b] = part
+			end
+			return part
+		end
+		-- la cara: una lámina finita delante de la cabeza con el dibujo
+		local facePart = newPart()
+		facePart.Transparency = 1
+		local faceDecal = Instance.new("Decal")
+		faceDecal.Texture = MAN.FACE
+		faceDecal.Face = Enum.NormalId.Front
+		faceDecal.Parent = facePart
+		-- una luz suave delante, para que se note la forma (fibra de vidrio)
+		local lampPart = newPart()
+		lampPart.Transparency = 1
+		lampPart.Size = Vector3.new(0.2, 0.2, 0.2)
+		local lamp = Instance.new("PointLight")
+		lamp.Brightness = 1.2
+		lamp.Range = 9
+		lamp.Color = Color3.fromRGB(255, 236, 210)
+		lamp.Parent = lampPart
+
+		local function lerp3(a, b, k: number)
+			return { a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k }
+		end
+
+		-- posiciones de codo y mano según la pose (vendorArm de la web)
+		local function arm(m, sx: number)
+			local counter = { { 0.17 * sx, 0.05, 0.48 }, { 0.1 * sx, 0.19, 0.47 } }
+			if sx == 1 and m.wave > 0 then
+				local k = m.wave
+				local osc = math.sin(now() * 9) * k
+				return lerp3(counter[1], { 0.27, 0.03, 0.67 }, k), lerp3(counter[2], { 0.29 + osc * 0.06, 0.05, 0.85 }, k)
+			end
+			if m.pose == "manos" then
+				return { 0.17 * sx, 0.07, 0.5 }, { 0.022 * sx, 0.15, 0.585 }
+			end
+			if m.pose == "silencio" and sx == -1 then
+				return { -0.16, 0.1, 0.53 }, { -0.012, 0.115, 0.745 }
+			end
+			return counter[1], counter[2]
+		end
+
+		local function sideOf(m): number
+			return m.side
+		end
+
+		-- de coordenadas del modelo (x, y adelante, z arriba) al mundo
+		local function modelFrame(m): CFrame
+			local inside = if m.side < 0 then CY - 0.4 else CY + 1.4
+			local outY = if m.side < 0 then CY + 0.04 else CY + 0.96
+			local y = inside + (outY - inside) * m.out
+			local origin = Vector3.new((m.cellX + 0.14) * C, 0, y * C)
+			-- se inclina hacia el pasillo al asomarse
+			local lean = (if m.side < 0 then 1 else -1) * 0.3 * m.out
+			-- mira hacia -X (hacia el que viene por el pasillo); +x del modelo = -Z
+			return CFrame.new(origin) * CFrame.Angles(lean, 0, 0) * CFrame.fromMatrix(Vector3.zero, Vector3.new(0, 0, -1), Vector3.yAxis)
+		end
+
+		local function toWorld(frameCF: CFrame, p): Vector3
+			return frameCF:PointToWorldSpace(Vector3.new(p[1] * U, p[3] * U, -p[2] * U))
+		end
+
+		local function placeModel(m)
+			used.e, used.c, used.b = 0, 0, 0
+			local f = modelFrame(m)
+			local function ell(c, r, color: Color3)
+				local part = ellipsoidPart()
+				part.Color = color
+				part.Size = Vector3.new(2 * r[1] * U, 2 * r[3] * U, 2 * r[2] * U)
+				part.CFrame = f * CFrame.new(c[1] * U, c[3] * U, -c[2] * U)
+				part.Transparency = 0
+			end
+			local function cap(a, b, r: number, color: Color3)
+				local pa, pb = toWorld(f, a), toWorld(f, b)
+				local axis = pb - pa
+				local len = axis.Magnitude
+				if len > 1e-4 then
+					local dir = axis / len
+					local perp = if math.abs(dir.Y) < 0.9 then dir:Cross(Vector3.yAxis).Unit else dir:Cross(Vector3.xAxis).Unit
+					local part = cylinderPart()
+					part.Color = color
+					part.Size = Vector3.new(len, 2 * r * U, 2 * r * U)
+					part.CFrame = CFrame.fromMatrix((pa + pb) / 2, dir, perp)
+					part.Transparency = 0
+				end
+				for _, q in { pa, pb } do
+					local ball = ballPart()
+					ball.Color = color
+					ball.Size = Vector3.new(2 * r * U, 2 * r * U, 2 * r * U)
+					ball.CFrame = CFrame.new(q)
+					ball.Transparency = 0
+				end
+			end
+			-- pie y caño
+			ell({ 0, 0, 0.012 }, { 0.13, 0.13, 0.012 }, BASE)
+			cap({ 0, 0, 0.02 }, { 0, 0, 0.27 }, 0.017, BASE)
+			-- cuerpo, con el delantal de tela gastado adelante
+			ell({ 0, 0, 0.3 }, { 0.115, 0.075, 0.06 }, SKIN)
+			ell({ 0, 0, 0.41 }, { 0.095, 0.066, 0.085 }, SKIN)
+			ell({ 0, 0, 0.545 }, { 0.135, 0.08, 0.11 }, SKIN)
+			ell({ 0, 0.024, 0.41 }, { 0.088, 0.048, 0.078 }, APRON)
+			ell({ 0, 0.036, 0.53 }, { 0.122, 0.05, 0.07 }, APRON)
+			ell({ -0.03, 0.084, 0.485 }, { 0.03, 0.004, 0.014 }, TAG) -- el nombre escrito a mano
+			cap({ -0.14, 0, 0.622 }, { 0, 0, 0.655 }, 0.034, SKIN)
+			cap({ 0.14, 0, 0.622 }, { 0, 0, 0.655 }, 0.034, SKIN)
+			cap({ 0, 0, 0.64 }, { 0, 0.004, 0.71 }, 0.027, SKIN)
+			-- cabeza (inclinación y giro hacia vos)
+			local t, yaw = m.tilt, m.yaw
+			local hc = { math.sin(t) * 0.085, 0.006, 0.7 + math.cos(t) * 0.085 }
+			ell(hc, { 0.064, 0.072, 0.088 }, SKIN)
+			local jy = 0.014
+			ell(
+				{ hc[1] - 0.04 * math.sin(t) - math.sin(yaw) * jy, hc[2] + math.cos(yaw) * jy, hc[3] - 0.04 * math.cos(t) },
+				{ 0.047, 0.05, 0.05 },
+				SKIN
+			)
+			-- brazos
+			for _, sx in { -1, 1 } do
+				local sh = { 0.15 * sx, 0, 0.62 }
+				local el, hd = arm(m, sx)
+				ell(sh, { 0.04, 0.04, 0.04 }, SKIN)
+				cap(sh, el, 0.029, SKIN)
+				cap(el, hd, 0.024, SKIN)
+				ell(hd, { 0.024, 0.032, 0.02 }, SKIN)
+			end
+			-- la cara: mira hacia (-sin yaw, cos yaw) y se ladea con la cabeza
+			local headCF = f
+				* CFrame.new(hc[1] * U, hc[3] * U, -hc[2] * U)
+				* CFrame.Angles(0, yaw, 0)
+				* CFrame.Angles(0, 0, -t)
+			facePart.Size = Vector3.new(0.128 * U, 0.176 * U, 0.01)
+			-- el frente de la lámina (Front = -Z local) mira hacia adelante del modelo (-Z local = +y del modelo)
+			facePart.CFrame = headCF * CFrame.new(0, 0, -0.07 * U)
+			lampPart.CFrame = f * CFrame.new(0, 0.75 * U, -0.6 * U)
+			-- esconder lo que sobra del pool
+			for kind, list in pool do
+				for i = used[kind] + 1, #list do
+					list[i].Transparency = 1
+				end
+			end
+			model.Parent = workspace
+		end
+
+		-- ── Diálogo (caja abajo, letra por letra) ──
+		local talkGui = screenGui("Dialogo", 12)
+		local talkView = frame(talkGui, BLACK, 1)
+		local box = frame(talkView, Color3.fromRGB(8, 6, 5), 0.12)
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(200, 180, 150)
+		stroke.Transparency = 0.55
+		stroke.Thickness = 2
+		stroke.Parent = box
+		local who = label(box, "店員", 15)
+		who.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		who.TextColor3 = Color3.fromRGB(201, 167, 122)
+		who.Position = UDim2.fromOffset(20, 14)
+		local said = label(box, "", 22)
+		said.TextColor3 = Color3.fromRGB(239, 230, 214)
+		said.Position = UDim2.fromOffset(20, 48)
+		local choiceLabels = {}
+		for i = 1, 2 do
+			local c = label(box, "", 17)
+			c.Position = UDim2.fromOffset(40, 84 + (i - 1) * 26)
+			choiceLabels[i] = c
+		end
+		local nextHint = label(box, "E ▸", 14)
+		nextHint.AnchorPoint = Vector2.new(1, 1)
+		nextHint.TextColor3 = Color3.fromRGB(239, 230, 214)
+		nextHint.TextTransparency = 0.3
+		-- barras de cine durante el travelling
+		local barTop = frame(talkView, BLACK, 0)
+		local barBottom = frame(talkView, BLACK, 0)
+
+		local function lineAt(d)
+			local l = TALK[d.node].lines[d.index]
+			if typeof(l) == "string" then
+				return { text = l }
+			end
+			return l
+		end
+
+		local function textLength(text: string): number
+			return utf8.len(text) or #text
+		end
+
+		local function textPrefix(text: string, n: number): string
+			if n <= 0 then
+				return ""
+			end
+			local stop = utf8.offset(text, n + 1)
+			return if stop then string.sub(text, 1, stop - 1) else text
+		end
+
+		local function creak(volume: number)
+			local list = MAN.SOUNDS.Crujidos
+			playSound(list[math.random(1, #list)], volume, 1)
+		end
+
+		local function applyLine()
+			local l = lineAt(dialogue)
+			dialogue.shown = 0
+			local m = corrMannequin
+			if l.laugh then
+				playSound(MAN.SOUNDS.Risa, 1, 1)
+				if m then
+					m.pose = "silencio" -- se tapa la boca
+				end
+			elseif m and m.pose == "silencio" then
+				m.pose = "manos"
+			end
+			if l.jerk then
+				dialogue.tilt = l.jerk -- la cabeza se ladea de golpe
+				if m then
+					m.tilt = l.jerk
+				end
+				creak(0.9)
+			end
+			if l.give and not has(l.give) then
+				table.insert(inventory, l.give)
+				playSound(Config.SOUNDS.Recoger, 1, 1)
+				toast = { text = Config.ITEMS[l.give].name .. "を手に入れた", untilTime = now() + 3 }
+			end
+		end
+
+		local function atChoices(): boolean
+			local node = TALK[dialogue.node]
+			return node.choices ~= nil and dialogue.index == #node.lines and dialogue.shown >= textLength(lineAt(dialogue).text)
+		end
+
+		function advanceDialogue()
+			if not dialogue then
+				return
+			end
+			local node = TALK[dialogue.node]
+			local l = lineAt(dialogue)
+			if dialogue.shown < textLength(l.text) then
+				dialogue.shown = textLength(l.text)
+				return
+			end
+			if node.choices and dialogue.index == #node.lines then
+				return -- hay que elegir
+			end
+			if dialogue.index < #node.lines then
+				dialogue.index += 1
+				applyLine()
+			else
+				dialogue = nil
+			end
+		end
+
+		function chooseDialogue(n: number)
+			if not dialogue or not atChoices() then
+				return
+			end
+			local c = TALK[dialogue.node].choices[n]
+			if not c then
+				return
+			end
+			dialogue = { node = c[2], index = 1, shown = 0, tilt = dialogue.tilt * 0.5 }
+			applyLine()
+		end
+
+		function updateDialogue(dt: number)
+			if not dialogue then
+				return
+			end
+			state.bob *= 0.85
+			local l = lineAt(dialogue)
+			local total = textLength(l.text)
+			if dialogue.shown < total then
+				local before = math.floor(dialogue.shown)
+				dialogue.shown = math.min(total, dialogue.shown + dt * 16)
+				if math.floor(dialogue.shown) ~= before and before % 2 == 0 then
+					local ch = textPrefix(l.text, before + 1):sub(-1)
+					if ch ~= " " then
+						playSound(MAN.SOUNDS.Voz, 1, (150 + math.random() * 40) / 170)
 					end
 				end
 			end
 		end
-		if #options == 0 then
-			return false
-		end
-		local o = options[math.random(1, #options)]
-		asalt = { cellX = o.cx, row = o.row, t = 0, lit = 0, phase = "acecha", leave = 0, caught = false }
-		playSound(ASA.SOUNDS.Pop, 1, 1)
-		waitSound = Instance.new("Sound")
-		waitSound.SoundId = ASA.SOUNDS.Espera
-		waitSound.Volume = 1
-		waitSound.Parent = camera
-		waitSound:Play()
-		return true
-	end
 
-	local function asaltIsLit(): boolean
-		if not asalt or not flashlight.on then
-			return false
-		end
-		if state.lookTarget ~= 0 or math.abs(state.lookOffset) > 0.5 then
-			return false -- hay que mirarlo de frente
-		end
-		return asalt.cellX + 0.5 > state.x
-	end
-
-	function updateAsaltador(dt: number)
-		if workspace:GetAttribute("PruebaAsaltador") then
-			workspace:SetAttribute("PruebaAsaltador", nil)
-			stopAsaltador()
-			spawnAsaltador()
-		end
-		local t = now()
-		if not asalt then
-			if state.step < ASA.MIN_STEPS or t < nextAsaltAt or calmZone() then
+		function updateDialogueVisual()
+			local m = corrMannequin
+			local zooming = m ~= nil and m.phase == "zoom"
+			talkGui.Enabled = dialogue ~= nil or zooming
+			talkView.Position = view.Position
+			talkView.Size = view.Size
+			-- barras de cine
+			local k = 0
+			if zooming then
+				local t = m.t
+				k = if t < 0.4 then t / 0.4 elseif t > MAN.ZOOM_TIME - 0.4 then math.max(0, (MAN.ZOOM_TIME - t) / 0.4) else 1
+			end
+			local bar = viewH * 0.09 * k
+			barTop.Size = UDim2.new(1, 0, 0, bar)
+			barBottom.Size = UDim2.new(1, 0, 0, bar)
+			barBottom.Position = UDim2.new(0, 0, 1, -bar)
+			box.Visible = dialogue ~= nil
+			if not dialogue then
 				return
 			end
-			if not spawnAsaltador() then
-				nextAsaltAt = t + 1.5 -- no había hueco: probar en un rato
-				return
-			end
-			nextAsaltAt = t + randomBetween(ASA.COOLDOWN)
-			return
-		end
-		local a = asalt
-		a.t += dt
-		if a.phase == "se_va" then
-			a.leave += dt
-			if a.leave >= 0.6 then
-				stopAsaltador()
-			end
-			return
-		end
-		-- no se lo puede dejar atrás: se queda en un hueco de adelante
-		if a.cellX + 0.5 < state.x + 1.2 then
-			a.cellX = math.floor(state.x) + 2
-		end
-		if asaltIsLit() then
-			a.caught = true -- lo alumbraste antes de los 5 s: ya no te puede matar
-			a.lit += dt
-			if a.lit >= ASA.LIGHT_NEEDED then
-				a.phase = "se_va"
-				a.leave = 0
-				if waitSound then
-					waitSound:Stop()
+			box.Position = UDim2.fromOffset(viewW * 0.1, viewH - 150 - 30)
+			box.Size = UDim2.fromOffset(viewW * 0.8, 150)
+			local l = lineAt(dialogue)
+			said.Text = textPrefix(l.text, math.floor(dialogue.shown))
+			local choosing = atChoices()
+			local choices = TALK[dialogue.node].choices
+			for i, c in choiceLabels do
+				c.Visible = choosing and choices ~= nil and choices[i] ~= nil
+				if c.Visible then
+					c.Text = string.format("%d  %s", i, choices[i][1])
+					c.TextColor3 = if i == 1 then Color3.fromRGB(255, 233, 168) else Color3.fromRGB(239, 230, 214)
 				end
-				playSound(BOB.SOUNDS.Desaparecer, 1, 1)
+			end
+			nextHint.Visible = not choosing and dialogue.shown >= textLength(l.text) and math.floor(now() / 0.4) % 2 == 0
+			nextHint.Position = UDim2.new(1, -18, 1, -12)
+		end
+
+		-- ── El maniquí ──
+		local function free(cx: number): boolean
+			if not Corridor.isNicheColumn(cx) then
+				return false
+			end
+			for _, it in items do
+				if not it.picked and it.cellX == cx then
+					return false
+				end
+			end
+			if (entity and entity.cellX == cx) or (watcher and watcher.cellX == cx) or (asalt and asalt.cellX == cx) then
+				return false
+			end
+			return true
+		end
+
+		local function spawn(): boolean
+			if corrMannequin or runner or state.hide then
+				return false
+			end
+			local px = math.floor(state.x)
+			for cx = px + MAN.DISTANCE[1], px + MAN.DISTANCE[2] do
+				if free(cx) then
+					local left = Corridor.tileAt(cx, CY - 1) ~= "#"
+					local right = Corridor.tileAt(cx, CY + 1) ~= "#"
+					if left or right then
+						local useLeft = left and (not right or math.random() < 0.5)
+						corrMannequin = {
+							cellX = cx,
+							side = if useLeft then -1 else 1,
+							phase = "zoom",
+							t = 0,
+							out = 0,
+							pose = "manos",
+							wave = 0,
+							tilt = 0,
+							yaw = 0,
+							cam = { x = state.x, y = state.y }, -- dónde vuelve la cámara
+						}
+						table.clear(heldLookKeys)
+						creak(0.9)
+						playSound(MAN.SOUNDS.Campana, 1, 1)
+						return true
+					end
+				end
+			end
+			return false
+		end
+
+		function removeCorrMannequin()
+			if corrMannequin and corrMannequin.phase == "zoom" then
+				state.x = corrMannequin.cam.x
+				state.y = corrMannequin.cam.y
+			end
+			corrMannequin = nil
+			dialogue = nil
+			model.Parent = nil
+		end
+
+		local function objWorld(m): Vector2
+			local inside = if m.side < 0 then CY - 0.4 else CY + 1.4
+			local outY = if m.side < 0 then CY + 0.04 else CY + 0.96
+			return Vector2.new(m.cellX + 0.14, inside + (outY - inside) * m.out)
+		end
+
+		local function smooth(k: number): number
+			return k * k * (3 - 2 * k)
+		end
+
+		function updateCorrMannequin(dt: number)
+			if workspace:GetAttribute("PruebaManiqui") then
+				workspace:SetAttribute("PruebaManiqui", nil)
+				removeCorrMannequin()
+				spawn()
+			end
+			local t = now()
+			if not corrMannequin then
+				if state.step < MAN.MIN_STEPS or state.move or calmZone() then
+					return
+				end
+				if not met then
+					-- la primera vez es segura: apenas llegás al paso 1500
+					if spawn() then
+						met = true
+					end
+					return
+				end
+				if t < nextCorrMannequinAt then
+					return
+				end
+				if lucky == nil then
+					lucky = math.random() < MAN.CHANCE
+				end
+				if not lucky then
+					lucky = nil
+					nextCorrMannequinAt = t + randomBetween(MAN.COOLDOWN)
+					return
+				end
+				if spawn() then
+					lucky = nil
+				else
+					nextCorrMannequinAt = t + 3 -- le tocó, pero falta un hueco cerca
+				end
 				return
 			end
-		elseif not a.caught and a.t >= ASA.DEADLINE then
-			killPlayer("asaltador")
-			return
-		end
-		if waitSound then
-			waitSound.Volume = if a.caught then 0.5 else 1
-		end
-	end
-
-	function updateAsaltadorVisual()
-		local a = asalt
-		overGui.Enabled = a ~= nil
-		overView.Position = view.Position
-		overView.Size = view.Size
-		if not a then
-			asaPart.Parent = nil
-			return
-		end
-		local frameOffset = asaltFrameOffset(asaltFrame())
-		-- asomado desde el borde del hueco, al costado del pasillo
-		local edge = if a.row < CY then CY + 0.12 else CY + 0.88
-		local dir = viewBasis()
-		local forward = (Vector2.new(a.cellX + 0.5, edge) - Vector2.new(state.x, state.y)):Dot(dir)
-		if forward < 0.3 then
-			asaPart.Parent = nil
-		else
-			local shake = if a.phase == "acecha" then (math.random() - 0.5) * 0.015 * (1 + a.t) * Config.WALL_HEIGHT else 0
-			local camPos = camera.CFrame.Position
-			local pos = Vector3.new((a.cellX + 0.5) * C, Config.EYE_HEIGHT + state.bob - asaHeight * 0.05 + shake, edge * C + shake)
-			asaPart.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
-			asaPart.Parent = workspace
-			local sink = if a.phase == "se_va" then math.min(1, a.leave / 0.6) else 0 -- se deshace de a tiras
-			for i, img in strips do
-				img.ImageRectOffset = frameOffset + Vector2.new((i - 1) * AS.w / STRIPS, 0)
-				img.Visible = not (sink > 0 and Corridor.hash(i - 1, 61) < sink)
+			local m = corrMannequin
+			m.t += dt
+			-- la cabeza te sigue
+			local o = objWorld(m)
+			local toCam = Vector3.new((state.x - o.X) * C, 0, (state.y - o.Y) * C)
+			local dxm = toCam:Dot(Vector3.new(0, 0, -1)) -- +x del modelo
+			local dym = toCam:Dot(Vector3.new(-1, 0, 0)) -- +y del modelo (adelante)
+			local target = math.clamp(math.atan2(-dxm, dym), -1.35, 1.35)
+			m.yaw += (target - m.yaw) * math.min(1, dt * 2)
+			local tiltTarget = if dialogue then dialogue.tilt else m.side * 0.12
+			m.tilt += (tiltTarget - m.tilt) * math.min(1, dt * 6)
+			if m.phase == "zoom" then
+				-- sale del hueco mientras la cámara se acerca, y después vuelve a su lugar
+				local k0 = math.min(1, m.t / 1.0)
+				m.out = smooth(k0)
+				o = objWorld(m)
+				local tt = m.t
+				local zk = if tt < 0.6 then smooth(tt / 0.6) elseif tt < 1.3 then 1 else 1 - smooth(math.min(1, (tt - 1.3) / 0.6))
+				local tx = math.max(m.cam.x, o.X - 0.85)
+				local ty = CY + 0.5 + (if m.side < 0 then -0.2 else 0.2)
+				state.x = m.cam.x + (tx - m.cam.x) * zk
+				state.y = m.cam.y + (ty - m.cam.y) * zk
+				state.bob = 0
+				local dir = math.atan2(o.Y - state.y, o.X - state.x) - state.angle
+				dir = math.atan2(math.sin(dir), math.cos(dir))
+				state.lookOffset = dir * zk
+				state.lookTarget = 0
+				if m.t >= MAN.ZOOM_TIME then
+					state.x = m.cam.x
+					state.y = m.cam.y
+					state.lookOffset = 0
+					m.phase = "habla"
+					m.t = 0
+					dialogue = { node = if has("escudo") then "pasilloYa" else "pasillo", index = 1, shown = 0, tilt = 0 }
+					applyLine()
+				end
+			elseif m.phase == "habla" then
+				m.out = 1
+				if not dialogue then
+					-- se despide saludando y vuelve al hueco
+					m.phase = "adios"
+					m.t = 0
+					m.pose = "manos"
+				end
+			elseif m.phase == "adios" then
+				m.wave = if m.t < 1.6 then math.min(1, m.t / 0.4) else math.max(0, 1 - (m.t - 1.6) / 0.3)
+				if m.t > 1.9 then
+					local p = math.min(1, (m.t - 1.9) / 0.9)
+					m.out = 1 - p * p
+					if p >= 1 then
+						removeCorrMannequin()
+						nextCorrMannequinAt = t + randomBetween(MAN.COOLDOWN)
+						creak(0.5)
+						return
+					end
+				end
 			end
 		end
-		-- screamer al aparecer
-		if a.t < ASA.POP and a.phase == "acecha" then
-			local k = a.t / ASA.POP
-			local h = viewH * (0.9 + k * 0.25)
-			popImg.Visible = true
-			popImg.ImageRectOffset = frameOffset
-			popImg.Size = UDim2.fromOffset(h * AS.w / AS.h, h)
-			popImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 18, viewH / 2 + (math.random() - 0.5) * 12)
-			warnEdge.Visible = false
-			warnText.Visible = false
-			return
-		end
-		popImg.Visible = false
-		if a.phase ~= "acecha" then
-			warnEdge.Visible = false
-			warnText.Visible = false
-			return
-		end
-		-- bordes rojos que laten más rápido a medida que se acaba el tiempo
-		local left = math.max(0, ASA.DEADLINE - a.t)
-		local pulse = 0.5 + 0.5 * math.sin(a.t * (6 + (ASA.DEADLINE - left) * 3))
-		warnEdge.Visible = true
-		warnEdge.ImageTransparency = 1 - (if a.caught then 0.15 else 0.25 + pulse * 0.3)
-		warnText.Visible = true
-		warnText.Position = UDim2.fromOffset(viewW / 2, viewH - 60)
-		if a.caught then
-			warnText.Text = string.format("照らし続けろ… %d", math.ceil(ASA.LIGHT_NEEDED - a.lit))
-			warnText.TextColor3 = Color3.fromRGB(240, 230, 200)
-			warnText.TextTransparency = 0.1
-		else
-			warnText.Text = "照らせ！"
-			warnText.TextColor3 = Color3.fromRGB(200, 20, 20)
-			warnText.TextTransparency = 1 - (0.6 + pulse * 0.4)
-		end
-	end
-end -- Asaltador
 
--- ─────────────────────────────────────────────────────────────
--- MUERTE: el susto de la entidad y la pantalla final (W para volver)
--- ─────────────────────────────────────────────────────────────
--- (lo que se usa fuera de este bloque)
-local gameOver, canRestart, updateGameOver
-do
-	local deathGui = screenGui("Muerte", 20)
-	deathGui.Enabled = false
-	local deathView = frame(deathGui, BLACK, 0)
-	deathView.ClipsDescendants = true
-	local scareImg = Instance.new("ImageLabel")
-	scareImg.BackgroundTransparency = 1
-	scareImg.Image = BOB.SCARE_IMAGE
-	scareImg.ImageRectSize = Vector2.new(SHEET.w, SHEET.h)
-	scareImg.AnchorPoint = Vector2.new(0.5, 0.5)
-	scareImg.ZIndex = 2
-	scareImg.Parent = deathView
-	local scareWhite = frame(deathView, Color3.new(1, 1, 1), 0) -- destello y negativo
-	scareWhite.Size = UDim2.fromScale(1, 1)
-	scareWhite.ZIndex = 1
-	scareWhite.Visible = false
-	local scareBlack = frame(deathView, BLACK, 1)
-	scareBlack.Size = UDim2.fromScale(1, 1)
-	scareBlack.ZIndex = 3
-	local scareFlash = frame(deathView, Color3.new(1, 1, 1), 0.82) -- destellos de contraste
-	scareFlash.Size = UDim2.fromScale(1, 1)
-	scareFlash.ZIndex = 3
-	scareFlash.Visible = false
-	local staticLines = {}
-	for i = 1, 14 do
-		local l = frame(deathView, Color3.new(1, 1, 1), 1)
-		l.Size = UDim2.new(1, 0, 0, 1)
-		l.ZIndex = 4
-		staticLines[i] = l
-	end
-	-- drawStatic de la web: "lines" rayas blancas al azar
-	local function showStatic(lines: number, maxAlpha: number)
-		for i, l in staticLines do
-			l.Visible = i <= lines
-			if i <= lines then
-				l.Position = UDim2.fromOffset(0, math.random() * viewH)
-				l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 3)
-				l.BackgroundTransparency = 1 - math.random() * maxAlpha
+		function updateCorrMannequinVisual()
+			if corrMannequin then
+				placeModel(corrMannequin)
+			else
+				model.Parent = nil
 			end
 		end
-	end
-	local function deathLabel(size: number, color: Color3, bold: boolean): TextLabel
-		local l = label(deathView, "", size)
-		l.TextColor3 = color
-		l.TextStrokeTransparency = 1
-		l.AnchorPoint = Vector2.new(0.5, 0.8) -- el renglón queda apoyado como fillText
-		l.ZIndex = 5
-		if bold then
-			l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
-		end
-		return l
-	end
-	local deathTitle = deathLabel(36, Color3.fromRGB(170, 12, 12), true)
-	local deathSub = deathLabel(18, Color3.fromRGB(225, 215, 200), false)
-	local deathSteps = deathLabel(15, Color3.fromRGB(160, 150, 140), false)
-	local deathRetry = deathLabel(14, Color3.new(1, 1, 1), false)
-	deathRetry.Text = "W  でもう一度廊下へ"
+		local _ = sideOf
+	end -- maniquí del pasillo
 
-	gameOver = nil -- { at, typeId, duration, look, steps, title, sub }
+	-- ─────────────────────────────────────────────────────────────
+	-- EL CARTEL (desde el paso 1700) — luz roja, luz verde
+	-- De golpe cae un cartel viejo de madera colgado de sogas, rebota y se
+	-- balancea. Se prende la luz roja: 「動くな」. Después cambia a verde 「進め」
+	-- y se va. Si avanzás en rojo: 「見ていた」 y 15 segundos sin poder moverte,
+	-- con una risa horrible.
+	-- ─────────────────────────────────────────────────────────────
+	local CAR = Config.CARTEL
+	local sign, signFreeze, updateSign, updateSignVisual, signCaughtYou, stopSign, nextSignAt
+	do
+		sign = nil
+		signFreeze = nil -- { at, untilTime, denied }
+		nextSignAt = nil
+		local humSound = nil
 
-	function killPlayer(typeId: string)
-		local lines = Config.DEATH_LINES[typeId] or { "廊下に見つかった" }
-		local def = Config.ENTITY_TYPES[typeId]
-		local duration = if def then def.scareDuration else BOB.SCARE_DURATION
-		if typeId == "corredor" then
-			duration = RUN.SCARE_DURATION
-		elseif typeId == "asaltador" then
-			duration = ASA.SCARE_DURATION
+		local gui = screenGui("Cartel", 7)
+		local sv = frame(gui, BLACK, 1)
+		sv.ClipsDescendants = true
+		local redTint = Instance.new("ImageLabel")
+		redTint.BackgroundTransparency = 1
+		redTint.Image = Config.IMAGES.Vineta
+		redTint.ImageColor3 = Color3.fromRGB(140, 0, 0)
+		redTint.Size = UDim2.fromScale(1, 1)
+		redTint.Parent = sv
+		local greenTint = frame(sv, Color3.fromRGB(0, 70, 25), 1)
+		greenTint.Size = UDim2.fromScale(1, 1)
+		local flash = frame(sv, Color3.fromRGB(255, 235, 210), 1)
+		flash.Size = UDim2.fromScale(1, 1)
+		-- el cartel cuelga de un punto arriba y se balancea alrededor de él
+		local pivot = frame(sv, BLACK, 1)
+		pivot.AnchorPoint = Vector2.new(0.5, 0.5)
+		pivot.Size = UDim2.fromOffset(0, 0)
+		local ropes = {}
+		for i = 1, 2 do
+			local r = frame(pivot, Color3.fromRGB(107, 86, 56), 0)
+			r.AnchorPoint = Vector2.new(0.5, 0)
+			ropes[i] = r
 		end
-		gameOver = {
-			at = now(),
-			typeId = typeId,
-			duration = duration,
-			look = if def then def.looks[def.look] else nil,
-			style = if def then def.scareStyle elseif typeId == "corredor" or typeId == "asaltador" then typeId else "ojo",
-			steps = state.step,
-			title = lines[math.random(1, #lines)],
-			sub = Config.DEATH_SUBLINES[math.random(1, #Config.DEATH_SUBLINES)],
-		}
-		stopBobAudio()
+		local function img(parent: Instance, image: string): ImageLabel
+			local l = Instance.new("ImageLabel")
+			l.BackgroundTransparency = 1
+			l.Image = image
+			l.AnchorPoint = Vector2.new(0.5, 0.5)
+			l.Parent = parent
+			return l
+		end
+		local plate = img(pivot, CAR.IMAGES.Tabla)
+		plate.AnchorPoint = Vector2.new(0.5, 0)
+		local redOff = img(pivot, CAR.IMAGES.LuzRojaApagada)
+		local redOn = img(pivot, CAR.IMAGES.LuzRoja)
+		local greenOff = img(pivot, CAR.IMAGES.LuzVerdeApagada)
+		local greenOn = img(pivot, CAR.IMAGES.LuzVerde)
+		local textImg = img(pivot, CAR.IMAGES["動くな"])
+		local sparks = {}
+		for i = 1, 40 do
+			local f = frame(sv, Color3.fromRGB(130, 100, 60), 0)
+			f.Size = UDim2.fromOffset(3, 2)
+			f.Visible = false
+			sparks[i] = f
+		end
+		-- la sanción
+		local freezeGui = screenGui("Sancion", 13)
+		local fv = frame(freezeGui, BLACK, 1)
+		local freezeEdge = Instance.new("ImageLabel")
+		freezeEdge.BackgroundTransparency = 1
+		freezeEdge.Image = Config.IMAGES.Vineta
+		freezeEdge.ImageColor3 = Color3.fromRGB(90, 0, 0)
+		freezeEdge.Size = UDim2.fromScale(1, 1)
+		freezeEdge.Parent = fv
+		local freezeText = img(fv, CAR.IMAGES["動けない"])
+		freezeText.AnchorPoint = Vector2.new(0.5, 0)
+		local countdown = label(fv, "", 40)
+		countdown.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		countdown.TextColor3 = Color3.fromRGB(235, 45, 35)
+		countdown.TextStrokeTransparency = 0.2
+		countdown.AnchorPoint = Vector2.new(0.5, 0)
+		local gray = Instance.new("ColorCorrectionEffect")
+		gray.Name = "SancionGris"
+		gray.Parent = Lighting
+
+		local function geometry()
+			local s = sign
+			local w = math.min(viewW * 0.32, viewH * 0.36)
+			local h = w * 520 / 360
+			local restTop = viewH * 0.1
+			local top = restTop
+			if s.phase == "cae" then
+				local k = math.min(1, s.t / 0.42)
+				if s.t < 0.42 then
+					top = -h - 40 + (restTop + h + 40) * (k * k)
+				else
+					local b = s.t - 0.42
+					top = restTop - math.abs(math.sin(b * 11)) * 46 * math.exp(-b * 6)
+				end
+			elseif s.phase == "sube" then
+				local k = s.t / 0.6
+				top = restTop - (restTop + h + 60) * k * k
+			end
+			return viewW / 2, top, w, h
+		end
+
+		local function addSparks(n: number)
+			local cx, top, w, h = geometry()
+			for _ = 1, n do
+				local fromTop = math.random() < 0.5
+				table.insert(sign.sparks, {
+					x = cx + (math.random() - 0.5) * w,
+					y = if fromTop then top + 4 else top + h * (0.3 + math.random() * 0.6),
+					vx = (math.random() - 0.5) * 520,
+					vy = -120 - math.random() * 360,
+					life = 0.3 + math.random() * 0.6,
+				})
+			end
+		end
+
+		local function stopHum()
+			if humSound then
+				humSound:Stop()
+				humSound:Destroy()
+				humSound = nil
+			end
+		end
+
+		function stopSign()
+			stopHum()
+			sign = nil
+			signFreeze = nil
+		end
+
+		local function start(): boolean
+			if sign or dialogue then
+				return false
+			end
+			sign = { phase = "cae", t = 0, red = randomBetween(CAR.RED_TIME), sway = 0.18, swayV = 0, caught = false, sparks = {}, text = "動くな" }
+			playSound(CAR.SOUNDS.Cae, 1, 1)
+			return true
+		end
+
+		function signCaughtYou()
+			local s = sign
+			if not s or s.phase ~= "rojo" then
+				return
+			end
+			if s.caught and s.t - s.caughtAt < 0.9 then
+				return
+			end
+			s.caught = true
+			s.caughtAt = s.t
+			s.text = "見ていた"
+			s.sway += (if math.random() < 0.5 then -1 else 1) * 0.12
+			addSparks(14)
+			-- sanción: 15 segundos sin moverte y una risa horrible
+			signFreeze = { at = now(), untilTime = now() + CAR.FREEZE_SECONDS, denied = -10 }
+			table.clear(heldLookKeys)
+			playSound(CAR.SOUNDS.RisaFea, 1, 1)
+		end
+
+		function updateSign(dt: number)
+			-- Modo de prueba: workspace:SetAttribute("PruebaCartel", true) -> cae ya
+			if workspace:GetAttribute("PruebaCartel") then
+				workspace:SetAttribute("PruebaCartel", nil)
+				stopHum()
+				sign = nil
+				start()
+			end
+			local t = now()
+			if signFreeze then
+				table.clear(heldLookKeys)
+				if t >= signFreeze.untilTime then
+					signFreeze = nil
+					playSound(CAR.SOUNDS.Risita, 1, 1) -- se ríe una vez más cuando te suelta
+				end
+			end
+			if not sign then
+				if state.step < CAR.MIN_STEPS then
+					return
+				end
+				if nextSignAt == nil then
+					nextSignAt = t + randomBetween(CAR.FIRST_DELAY)
+				end
+				if t < nextSignAt or dialogue or corrMannequin then
+					return
+				end
+				if start() then
+					nextSignAt = nil
+				else
+					nextSignAt = t + 3
+				end
+				return
+			end
+			local s = sign
+			s.t += dt
+			-- balanceo (péndulo que se va frenando)
+			s.swayV += (-s.sway * 38 - s.swayV * 2.2) * dt
+			s.sway += s.swayV * dt
+			for i = #s.sparks, 1, -1 do
+				local p = s.sparks[i]
+				p.x += p.vx * dt
+				p.y += p.vy * dt
+				p.vy += 900 * dt
+				p.life -= dt
+				if p.life <= 0 then
+					table.remove(s.sparks, i)
+				end
+			end
+			if s.phase == "cae" then
+				if not s.hit and s.t >= 0.42 then
+					s.hit = true
+					s.sway = (if math.random() < 0.5 then -1 else 1) * 0.22
+					addSparks(26)
+				end
+				if s.t >= 1.0 then
+					s.phase = "rojo"
+					s.t = 0
+					humSound = Instance.new("Sound")
+					humSound.SoundId = CAR.SOUNDS.Rojo
+					humSound.Volume = 1
+					humSound.Parent = camera
+					humSound:Play()
+					playSound(CAR.SOUNDS.Tic, 1, 1)
+				end
+			elseif s.phase == "rojo" then
+				if s.t >= s.red then
+					s.phase = "verde"
+					s.t = 0
+					s.text = "進め"
+					stopHum()
+					playSound(CAR.SOUNDS.Verde, 1, 1)
+				end
+			elseif s.phase == "verde" then
+				if s.t >= 1.6 then
+					s.phase = "sube"
+					s.t = 0
+					playSound(CAR.SOUNDS.Sube, 1, 1)
+				end
+			elseif s.phase == "sube" then
+				if s.t >= 0.6 then
+					sign = nil
+					nextSignAt = t + randomBetween(CAR.COOLDOWN)
+				end
+			end
+		end
+
+		function updateSignVisual()
+			-- la sanción: el mundo pierde el color y se cierra en rojo
+			local f = signFreeze
+			freezeGui.Enabled = f ~= nil
+			fv.Position = view.Position
+			fv.Size = view.Size
+			if f then
+				local t = now() - f.at
+				local left = math.max(0, f.untilTime - now())
+				local k = math.min(1, t / 0.4) * math.min(1, left / 0.6)
+				gray.Saturation = -0.85 * k
+				freezeEdge.ImageTransparency = 1 - 0.6 * k
+				local tried = math.max(0, 1 - (now() - f.denied) / 0.35) -- si intentás moverte, todo se sacude
+				local jx = (math.random() - 0.5) * 14 * tried
+				local jy = (math.random() - 0.5) * 8 * tried
+				local tw = math.min(viewW * 0.46, 330)
+				local th = tw * 0.5
+				local blink = if math.random() < 0.05 then 0.4 else 1
+				freezeText.Size = UDim2.fromOffset(tw, th)
+				freezeText.Position = UDim2.fromOffset(viewW / 2 + jx, viewH * 0.6 + jy)
+				freezeText.ImageTransparency = 1 - k * blink
+				countdown.Text = tostring(math.ceil(left))
+				countdown.TextSize = math.round(viewH * 0.09)
+				countdown.Position = UDim2.fromOffset(viewW / 2 + jx, viewH * 0.6 + th + viewH * 0.02 + jy)
+				countdown.TextTransparency = 1 - 0.95 * k * blink
+			else
+				gray.Saturation = 0
+			end
+			local s = sign
+			gui.Enabled = s ~= nil
+			sv.Position = view.Position
+			sv.Size = view.Size
+			if not s then
+				return
+			end
+			local cx, top, w, h = geometry()
+			local shakeK = if s.phase == "cae" and s.t > 0.42
+				then math.exp(-(s.t - 0.42) * 7)
+				elseif s.caught and s.t - s.caughtAt < 0.5 then 0.5
+				else 0
+			flash.BackgroundTransparency = 1 - 0.3 * shakeK
+			local lit = if s.phase == "rojo" then "red" elseif s.phase == "verde" then "green" else nil
+			local buzz = if lit and math.random() < 0.08 then 0.35 + math.random() * 0.3 else 1 -- la lamparita falla
+			if lit == "red" then
+				local pulse = 0.5 + 0.5 * math.sin(s.t * 4.5)
+				redTint.ImageTransparency = 1 - (0.28 + 0.14 * pulse + (if s.caught then 0.2 else 0)) * buzz
+			else
+				redTint.ImageTransparency = 1
+			end
+			greenTint.BackgroundTransparency = if lit == "green" then 1 - 0.12 * buzz else 1
+			local jx = (math.random() - 0.5) * 18 * shakeK
+			local jy = (math.random() - 0.5) * 12 * shakeK
+			pivot.Position = UDim2.fromOffset(cx + jx, jy)
+			pivot.Rotation = math.deg(s.sway)
+			local sc = w / 360
+			for i, r in ropes do
+				local x = (if i == 1 then -0.3 else 0.3) * w
+				r.Position = UDim2.fromOffset(x, -40)
+				r.Size = UDim2.fromOffset(4, top + 22 * sc + 40)
+			end
+			plate.Position = UDim2.fromOffset(0, top)
+			plate.Size = UDim2.fromOffset(w, h)
+			local lampSize = 320 * sc
+			local function placeLamp(off: ImageLabel, on: ImageLabel, x: number, y: number, isOn: boolean)
+				off.Position = UDim2.fromOffset(-w / 2 + x * sc, top + y * sc)
+				off.Size = UDim2.fromOffset(lampSize, lampSize)
+				on.Position = off.Position
+				on.Size = off.Size
+				on.Visible = isOn
+				on.ImageTransparency = 1 - buzz
+			end
+			placeLamp(redOff, redOn, 180, 130, lit == "red" and not (s.caught and math.random() < 0.35))
+			placeLamp(greenOff, greenOn, 182, 288, lit == "green")
+			if lit then
+				local visible = if s.phase == "rojo" and s.t < 0.5 then math.random() < 0.5 else true
+				textImg.Visible = visible
+				textImg.Image = CAR.IMAGES[s.text]
+				local tw = 270 * sc
+				local th = tw * 0.5
+				local shake = if s.caught then (math.random() - 0.5) * 5 else 0
+				textImg.Size = UDim2.fromOffset(tw, th)
+				textImg.Position = UDim2.fromOffset(shake, top + 446 * sc - th * 0.42 + th / 2)
+			else
+				textImg.Visible = false
+			end
+			-- astillas de madera y polvo de la soga
+			for i, f2 in sparks do
+				local p = s.sparks[i]
+				f2.Visible = p ~= nil
+				if p then
+					f2.Position = UDim2.fromOffset(p.x + jx, p.y + jy)
+					f2.BackgroundTransparency = 1 - math.min(1, p.life * 2)
+				end
+			end
+		end
+	end -- cartel
+
+	-- ─────────────────────────────────────────────────────────────
+	-- EL ESCUDO: frena un ataque mortal una vez. La entidad grita herida y se va.
+	-- ─────────────────────────────────────────────────────────────
+	local shieldBlock, updateShieldVisual
+	do
+		shieldBlock = nil -- { at }
+		local g = screenGui("Escudo", 15)
+		local v = frame(g, BLACK, 1)
+		v.ClipsDescendants = true
+		local glare = frame(v, Color3.fromRGB(255, 250, 235), 1)
+		glare.Size = UDim2.fromScale(1, 1)
+		local edge = Instance.new("ImageLabel")
+		edge.BackgroundTransparency = 1
+		edge.Image = Config.IMAGES.Vineta
+		edge.ImageColor3 = Color3.fromRGB(120, 0, 0)
+		edge.Size = UDim2.fromScale(1, 1)
+		edge.Parent = v
+		local halves = {}
+		for i = 1, 2 do
+			local h = Instance.new("ImageLabel")
+			h.BackgroundTransparency = 1
+			h.Image = Config.IMAGES.Escudo
+			h.ImageRectSize = Vector2.new(100, 200)
+			h.ImageRectOffset = Vector2.new((i - 1) * 100, 0)
+			h.Parent = v
+			halves[i] = h
+		end
+
+		function updateShieldVisual()
+			local b = shieldBlock
+			g.Enabled = b ~= nil
+			if not b then
+				return
+			end
+			local t = now() - b.at
+			if t > 1.6 then
+				shieldBlock = nil
+				g.Enabled = false
+				return
+			end
+			v.Position = view.Position
+			v.Size = view.Size
+			local k = math.max(0, 1 - t / 1.6)
+			glare.BackgroundTransparency = 1 - math.max(0, 0.75 - t * 2.2)
+			edge.ImageTransparency = 1 - 0.55 * k
+			-- el escudo se parte en dos mitades que se separan
+			local size = math.min(viewW, viewH) * 0.42
+			local spread = t * 160
+			local shake = (math.random() - 0.5) * 14 * k
+			halves[1].Position = UDim2.fromOffset(viewW / 2 - size / 2 - spread + shake, viewH / 2 - size / 2 + spread * 0.4)
+			halves[2].Position = UDim2.fromOffset(viewW / 2 + spread + shake, viewH / 2 - size / 2 + spread * 0.6)
+			for _, h in halves do
+				h.Size = UDim2.fromOffset(size / 2, size)
+				h.ImageTransparency = 1 - k
+			end
+		end
+	end -- escudo
+
+	-- ─────────────────────────────────────────────────────────────
+	-- MUERTE: el susto de la entidad y la pantalla final (W para volver)
+	-- ─────────────────────────────────────────────────────────────
+	-- (lo que se usa fuera de este bloque)
+	local gameOver, canRestart, updateGameOver
+	do
+		local deathGui = screenGui("Muerte", 20)
+		deathGui.Enabled = false
+		local deathView = frame(deathGui, BLACK, 0)
+		deathView.ClipsDescendants = true
+		local scareImg = Instance.new("ImageLabel")
+		scareImg.BackgroundTransparency = 1
+		scareImg.Image = BOB.SCARE_IMAGE
+		scareImg.ImageRectSize = Vector2.new(SHEET.w, SHEET.h)
+		scareImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		scareImg.ZIndex = 2
+		scareImg.Parent = deathView
+		local scareWhite = frame(deathView, Color3.new(1, 1, 1), 0) -- destello y negativo
+		scareWhite.Size = UDim2.fromScale(1, 1)
+		scareWhite.ZIndex = 1
+		scareWhite.Visible = false
+		local scareBlack = frame(deathView, BLACK, 1)
+		scareBlack.Size = UDim2.fromScale(1, 1)
+		scareBlack.ZIndex = 3
+		local scareFlash = frame(deathView, Color3.new(1, 1, 1), 0.82) -- destellos de contraste
+		scareFlash.Size = UDim2.fromScale(1, 1)
+		scareFlash.ZIndex = 3
+		scareFlash.Visible = false
+		local staticLines = {}
+		for i = 1, 14 do
+			local l = frame(deathView, Color3.new(1, 1, 1), 1)
+			l.Size = UDim2.new(1, 0, 0, 1)
+			l.ZIndex = 4
+			staticLines[i] = l
+		end
+		-- drawStatic de la web: "lines" rayas blancas al azar
+		local function showStatic(lines: number, maxAlpha: number)
+			for i, l in staticLines do
+				l.Visible = i <= lines
+				if i <= lines then
+					l.Position = UDim2.fromOffset(0, math.random() * viewH)
+					l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 3)
+					l.BackgroundTransparency = 1 - math.random() * maxAlpha
+				end
+			end
+		end
+		local function deathLabel(size: number, color: Color3, bold: boolean): TextLabel
+			local l = label(deathView, "", size)
+			l.TextColor3 = color
+			l.TextStrokeTransparency = 1
+			l.AnchorPoint = Vector2.new(0.5, 0.8) -- el renglón queda apoyado como fillText
+			l.ZIndex = 5
+			if bold then
+				l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+			end
+			return l
+		end
+		local deathTitle = deathLabel(36, Color3.fromRGB(170, 12, 12), true)
+		local deathSub = deathLabel(18, Color3.fromRGB(225, 215, 200), false)
+		local deathSteps = deathLabel(15, Color3.fromRGB(160, 150, 140), false)
+		local deathRetry = deathLabel(14, Color3.new(1, 1, 1), false)
+		deathRetry.Text = "W  でもう一度廊下へ"
+
+		gameOver = nil -- { at, typeId, duration, look, steps, title, sub }
+
+		-- El escudo: si lo tenés, se rompe y frena el ataque (shieldSaves de la web)
+		local function shieldSaves(typeId: string): boolean
+			local k = table.find(inventory, "escudo")
+			if not k then
+				return false
+			end
+			table.remove(inventory, k)
+			shieldBlock = { at = now() }
+			-- se van todas las amenazas (silenceDanger)
+			stopBobAudio()
+			bob = nil
+			destroyEntityAudio()
+			entity = nil
+			stopWatcherAudio()
+			watcher = nil
+			stopRunnerAudio()
+			runner = nil
+			stopKidAudio()
+			kid = nil
+			stopHallucination()
+			stopAsaltador()
+			table.clear(heldLookKeys)
+			-- que tarden en volver
+			local t = now()
+			nextEntityAt = math.max(nextEntityAt, t + 15)
+			nextWatcherAt = math.max(nextWatcherAt, t + 15)
+			nextBobAt = math.max(nextBobAt, t + 20)
+			nextRunnerAt = math.max(nextRunnerAt, t + 40)
+			nextAsaltAt = math.max(nextAsaltAt, t + 30)
+			toast = { text = "盾が 攻撃を 防いだ…… 盾は 壊れた", untilTime = t + 3.2 }
+			playSound(Config.ESCUDO.SOUNDS.Golpe, 1, 1)
+			local wounds = Config.ESCUDO.SOUNDS.Herida
+			local id = wounds[typeId] or wounds.otra
+			task.delay(0.12, function()
+				playSound(id, 1, 1)
+			end)
+			return true
+		end
+
+		function killPlayer(typeId: string)
+			if shieldSaves(typeId) then
+				return -- el escudo se rompe y la entidad se va herida
+			end
+			signFreeze = nil
+			stopSign()
+			removeCorrMannequin()
+			local lines = Config.DEATH_LINES[typeId] or { "廊下に見つかった" }
+			local def = Config.ENTITY_TYPES[typeId]
+			local duration = if def then def.scareDuration else BOB.SCARE_DURATION
+			if typeId == "corredor" then
+				duration = RUN.SCARE_DURATION
+			elseif typeId == "asaltador" then
+				duration = ASA.SCARE_DURATION
+			end
+			gameOver = {
+				at = now(),
+				typeId = typeId,
+				duration = duration,
+				look = if def then def.looks[def.look] else nil,
+				style = if def then def.scareStyle elseif typeId == "corredor" or typeId == "asaltador" then typeId else "ojo",
+				steps = state.step,
+				title = lines[math.random(1, #lines)],
+				sub = Config.DEATH_SUBLINES[math.random(1, #Config.DEATH_SUBLINES)],
+			}
+			stopBobAudio()
+			bob = nil
+			destroyEntityAudio()
+			entity = nil
+			stopRunnerAudio()
+			runner = nil
+			stopWatcherAudio()
+			watcher = nil
+			stopKidAudio()
+			kid = nil
+			stopHallucination()
+			stopAsaltador()
+			hum:Stop()
+			table.clear(heldLookKeys)
+			if def then
+				playSound(def.scareSound, def.scareVolume, 1)
+			elseif typeId == "asaltador" then
+				playSound(ASA.SOUNDS.Grito, 1, 1)
+			elseif typeId == "corredor" then
+				if RUN.SCARE_SOUND ~= "" then
+					playSound(RUN.SCARE_SOUND, RUN.SCARE_VOLUME, 1)
+				end
+			else
+				playSound(BOB.SOUNDS.Susto, 1, 1)
+			end
+		end
+
+		function canRestart(): boolean
+			return gameOver ~= nil and now() - gameOver.at > gameOver.duration + 1.2
+		end
+
+		function updateGameOver()
+			deathGui.Enabled = gameOver ~= nil
+			hud.Enabled = gameOver == nil
+			darkGui.Enabled = gameOver == nil
+			if not gameOver then
+				return
+			end
+			deathView.Position = view.Position
+			deathView.Size = view.Size
+			local t = now() - gameOver.at
+			local inScare = t < gameOver.duration
+			deathTitle.Visible = not inScare
+			deathSub.Visible = not inScare
+			deathSteps.Visible = not inScare
+			deathRetry.Visible = false
+			scareFlash.Visible = false
+			if inScare and gameOver.style == "sombra" then
+				-- Susto de Boba: oscuridad, la figura parpadea chiquita a lo lejos... y de
+				-- golpe el ojo llena la pantalla y se sigue acercando
+				scareBlack.Visible = false
+				scareWhite.Visible = false
+				local def = Config.ENTITY_TYPES.sombra
+				local aspect = def.sprite.w / def.sprite.h
+				scareImg.Image = gameOver.look.scare
+				scareImg.ImageRectSize = Vector2.zero
+				scareImg.ImageRectOffset = Vector2.zero
+				scareImg.ImageColor3 = Color3.new(1, 1, 1)
+				local hitAt = 0.8 -- coincide con el golpe de sonidos/sustos/boba.mp3
+				if t < hitAt then
+					showStatic(0, 0)
+					local h = viewH * (0.25 + t * 0.25)
+					scareImg.Visible = math.random() < 0.35
+					scareImg.Size = UDim2.fromOffset(h * aspect, h)
+					scareImg.Position = UDim2.fromOffset(viewW / 2, viewH / 2)
+					return
+				end
+				local k = t - hitAt
+				local h = viewH * (2.6 + k * 0.5)
+				local w = h * aspect
+				local eye = def.scareEye
+				local shake = 14 * math.max(0.25, 1 - k) * (viewH / 450)
+				-- la imagen se ubica por su centro: se corre para que el ojo quede en el medio
+				scareImg.Visible = true
+				scareImg.Size = UDim2.fromOffset(w, h)
+				scareImg.Position = UDim2.fromOffset(
+					viewW / 2 + w * (0.5 - eye[1]) + (math.random() - 0.5) * shake,
+					viewH / 2 + h * (0.5 - eye[2]) + (math.random() - 0.5) * shake
+				)
+				scareFlash.Visible = math.random() < 0.3
+				showStatic(10, 0.12)
+				return
+			end
+			if inScare and gameOver.style == "asaltador" then
+				-- la cara encima, temblando, con cortes rojos
+				scareBlack.Visible = false
+				scareWhite.Visible = false
+				showStatic(0, 0)
+				local AS = ASA.SHEET
+				local h = viewH * (1.15 + t * 0.12)
+				local w = h * AS.w / AS.h
+				scareImg.Visible = true
+				scareImg.Image = ASA.IMAGE
+				scareImg.ImageRectSize = Vector2.new(AS.w, AS.h)
+				scareImg.ImageRectOffset = asaltFrameOffset(math.floor(t * 12) % AS.frames)
+				scareImg.ImageColor3 = if math.random() < 0.2 then Color3.fromRGB(190, 110, 110) else Color3.new(1, 1, 1)
+				scareImg.Size = UDim2.fromOffset(w, h)
+				scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 30, viewH / 2 + (math.random() - 0.5) * 20)
+				return
+			end
+			if inScare and gameOver.style == "corredor" then
+				-- Susto del Corredor: negro, un destello y la cara clavada de frente,
+				-- quieta, que se acerca muy despacio. Cortes secos a rojo y a negativo.
+				scareBlack.Visible = false
+				local hit = RUN.SCARE_HIT -- golpe del audio
+				if t < hit then
+					scareImg.Visible = false
+					scareWhite.Visible = false
+					showStatic(0, 0)
+					return
+				end
+				local k = t - hit
+				if k < 0.06 then
+					scareImg.Visible = false
+					scareWhite.Visible = true
+					showStatic(0, 0)
+					return
+				end
+				local h = viewH * (1.75 + k * 0.1) -- acercamiento lento
+				local w = h * RSHEET.w / RSHEET.h
+				-- centrada en los ojos; apenas un temblor de 1 px
+				local x = viewW / 2 - w * 0.5 + (math.random() - 0.5) * 2
+				local y = viewH * 0.42 - h * 0.3 + (math.random() - 0.5) * 2
+				local cut = math.floor(k / 0.11) % 7 -- cortes secos, no titileo constante
+				scareWhite.Visible = cut == 5
+				scareImg.Visible = true
+				scareImg.Image = if cut == 5 then RUN.NEGATIVE else RUN.IMAGE
+				scareImg.ImageRectSize = Vector2.new(RSHEET.w, RSHEET.h)
+				scareImg.ImageRectOffset = runnerFrameOffset(runnerFrameIndex())
+				scareImg.ImageColor3 = if cut == 3 then Color3.fromRGB(255, 40, 40) else Color3.new(1, 1, 1)
+				scareImg.Size = UDim2.fromOffset(w, h)
+				scareImg.Position = UDim2.fromOffset(x + w / 2, y + h / 2)
+				-- al final se apaga en negro
+				scareBlack.Visible = k > 4.0
+				scareBlack.BackgroundTransparency = 1 - math.min(1, (k - 4.0) / 0.5)
+				showStatic(8, 0.1)
+				return
+			end
+			if inScare and gameOver.style == "muneca" then
+				-- Susto de la Muñeca: destello blanco, la cara se abalanza de golpe y
+				-- queda temblando, con parpadeos en negativo
+				scareBlack.Visible = false
+				if t < 0.07 then
+					scareWhite.Visible = true
+					scareImg.Visible = false
+					showStatic(0, 0)
+					return
+				end
+				local lunge = math.min(1, (t - 0.07) / 0.3)
+				local eased = lunge * lunge
+				local scale = 0.35 + eased * 1.35 + math.max(0, t - 0.37) * 0.15
+				local shake = (6 + 22 * (1 - math.min(1, t / 1.5))) * (viewH / 450)
+				local h = viewH * scale
+				local negative = t > 0.4 and math.random() < 0.25
+				scareWhite.Visible = negative
+				scareImg.Visible = true
+				scareImg.Image = if negative then gameOver.look.negative else gameOver.look.scare
+				scareImg.ImageRectSize = Vector2.zero
+				scareImg.ImageRectOffset = Vector2.zero
+				scareImg.ImageColor3 = Color3.new(1, 1, 1)
+				scareImg.Size = UDim2.fromOffset(h, h)
+				scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * shake, viewH / 2 + (math.random() - 0.5) * shake)
+				showStatic(14, 0.15)
+				return
+			end
+			scareWhite.Visible = false
+			if inScare then
+				scareImg.Image = BOB.SCARE_IMAGE
+				scareImg.ImageRectSize = Vector2.new(SHEET.w, SHEET.h)
+				local k = t - 0.3
+				local showing = k >= 0 -- los primeros 0,3 s: negro
+				scareImg.Visible = showing
+				scareBlack.Visible = showing
+				if not showing then
+					showStatic(0, 0)
+					return
+				end
+				-- el ojo pegado a la pantalla, parpadeando el triple de rápido,
+				-- metiéndose en la pupila
+				local scale = 1.3 + k * k * 1.6
+				local h = viewH * scale
+				local w = h * SHEET.w / SHEET.h
+				local shake = 16 * math.max(0.2, 1 - k) * (viewH / 450)
+				scareImg.Size = UDim2.fromOffset(w, h)
+				scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * shake, viewH / 2 + (math.random() - 0.5) * shake)
+				scareImg.ImageRectOffset = bobFrameOffset(bobFrameIndex(3))
+				-- venas rojas que laten
+				scareImg.ImageColor3 = if math.random() < 0.45 then Color3.fromRGB(255, 70, 70) else Color3.new(1, 1, 1)
+				-- al final se apaga en negro
+				scareBlack.BackgroundTransparency = if k > 1.2 then 1 - math.min(1, (k - 1.2) / 0.5) else 1
+				showStatic(10, 0.12)
+				return
+			end
+			scareImg.Visible = false
+			scareBlack.Visible = false
+			for _, l in staticLines do
+				l.Visible = false
+			end
+			-- pantalla final: frase según quién te atrapó
+			local finish = t - gameOver.duration
+			local fade = math.min(1, finish / 1.6)
+			local flicker = if math.random() < 0.06 then 0.4 else 1 -- parpadea como una lámpara mala
+			deathTitle.Text = gameOver.title
+			deathTitle.TextSize = math.round(math.min(viewW, viewH) * 0.075)
+			deathTitle.TextTransparency = 1 - fade * flicker
+			deathTitle.Position = UDim2.fromOffset(viewW / 2, viewH / 2 - 14)
+			deathSub.Text = gameOver.sub
+			deathSub.TextTransparency = 1 - 0.75 * fade
+			deathSub.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 26)
+			deathSteps.Text = string.format("%d 歩", gameOver.steps)
+			deathSteps.TextTransparency = 1 - 0.6 * fade
+			deathSteps.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 54)
+			if finish > 1.2 then
+				deathRetry.Visible = true
+				deathRetry.TextTransparency = 1 - (0.35 + 0.25 * math.sin(t * 3))
+				deathRetry.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 96)
+			end
+		end
+	end -- muerte
+
+	-- ─────────────────────────────────────────────────────────────
+	-- MOVIMIENTO Y CÁMARA
+	-- ─────────────────────────────────────────────────────────────
+	local function startStep()
+		if state.hide then
+			return
+		end
+		if state.move or state.lookTarget ~= 0 or math.abs(state.lookOffset) > 0.01 then
+			return
+		end
+		local nextX = math.floor(state.x) + 1
+		if not Corridor.isOpen(nextX, CY) then
+			return
+		end
+		state.move = { fromX = state.x, toX = state.x + 1, t = 0, sound = false }
+		state.step += 1
+	end
+
+	local function updateLook(dt: number)
+		local target = 0
+		for i = #heldLookKeys, 1, -1 do
+			local key = heldLookKeys[i]
+			if canLook(key) then
+				target = LOOK_KEYS[key].angle
+				break
+			end
+		end
+		-- Modo de prueba (solo desde la línea de comandos de Studio):
+		--   workspace:SetAttribute("PruebaMirar", -math.pi/2)  -> fija hacia dónde mira
+		local forced = workspace:GetAttribute("PruebaMirar")
+		if typeof(forced) == "number" then
+			target = forced
+		end
+		local hideTarget = hideLookTarget()
+		if hideTarget then
+			target = hideTarget
+		end
+		state.lookTarget = target
+		local k = 1 - (1 - Config.LOOK_SMOOTH) ^ (dt * 60)
+		state.lookOffset += (target - state.lookOffset) * k
+		if math.abs(target - state.lookOffset) < 0.001 then
+			state.lookOffset = target
+		end
+	end
+
+	local function updateMove(dt: number)
+		local m = state.move
+		if not m then
+			state.bob *= 0.82 ^ (dt * 60)
+			return
+		end
+		m.t = math.min(1, m.t + dt / Config.STEP_TIME)
+		if not m.sound and m.t >= 0.55 then
+			m.sound = true
+			playFootstep()
+		end
+		local e = m.t * m.t * (3 - 2 * m.t)
+		state.x = m.fromX + (m.toX - m.fromX) * e
+		state.bob = math.sin(m.t * math.pi) * Config.BOB_HEIGHT
+		if m.t >= 1 then
+			state.x = m.toX
+			state.move = nil
+		end
+	end
+
+	local function updateCamera()
+		camera.CameraType = Enum.CameraType.Scriptable
+		camera.FieldOfViewMode = Enum.FieldOfViewMode.Vertical
+		local yaw = state.angle + state.lookOffset
+		local pos = Vector3.new(state.x * C, Config.EYE_HEIGHT + state.bob, state.y * C)
+		camera.CFrame = CFrame.lookAt(pos, pos + Vector3.new(math.cos(yaw), 0, math.sin(yaw)))
+		sky.Position = Vector3.new(pos.X, 60, pos.Z)
+	end
+
+	local function updateHud()
+		stepsLabel.Text = string.format("%d 歩", state.step)
+		local forward = state.lookTarget == 0 and not state.move and not state.hide
+		leftHint.Visible = forward and canLook(Enum.KeyCode.A)
+		rightHint.Visible = forward and canLook(Enum.KeyCode.D)
+		-- aviso para recoger
+		local it = itemInView()
+		if it then
+			queuePrompt("E", it.def.name .. "を拾う")
+		end
+		-- esconderse (drawRunnerHud de la web)
+		if hideSideAvailable() then
+			queuePrompt("C", "隠れる")
+		elseif state.hide and state.hide.phase == "dentro" and not runner then
+			queuePrompt("C", "隙間から出る")
+		end
+		-- mensaje temporal (se apaga en el último medio segundo)
+		if toast and now() < toast.untilTime then
+			toastLabel.Visible = true
+			toastLabel.Text = toast.text
+			toastLabel.TextTransparency = 1 - 0.85 * math.min(1, (toast.untilTime - now()) / 0.5)
+		else
+			toastLabel.Visible = false
+		end
+		flushPrompts(viewH)
+	end
+
+	-- ── Volver a empezar (la web recarga la página: todo de cero) ──
+	local lastColumn = 1
+	local function resetGame()
+		gameOver = nil
+		state.x = 1.5
+		state.lookOffset = 0
+		state.lookTarget = 0
+		state.step = 0
+		state.move = nil
+		state.bob = 0
+		table.clear(inventory)
+		for _, it in items do
+			it.part:Destroy()
+		end
+		table.clear(items)
+		table.clear(spawnedOnce)
+		flashlight.on = false
+		flashlight.intensity = 1
+		flashlight.flickerUntil = 0
+		hum:Stop()
+		mapVisible = false
+		inventoryUi.visible = true
+		inventoryUi.progress = 1
+		toast = nil
+		destroyBobAudio()
 		bob = nil
 		destroyEntityAudio()
 		entity = nil
+		nextEntityAt = now() + randomBetween(ENT.COOLDOWN)
+		state.hide = nil
+		state.y = CY + 0.5
 		stopRunnerAudio()
 		runner = nil
+		nextRunnerAt = now() + randomBetween(RUN.COOLDOWN)
 		stopWatcherAudio()
 		watcher = nil
+		nextWatcherAt = now() + randomBetween(OBS.COOLDOWN)
 		stopKidAudio()
 		kid = nil
+		nextKidAt = now() + randomBetween(NINO.COOLDOWN)
+		table.clear(kidRolledColumns)
 		stopHallucination()
+		nextHalluAt = now() + randomBetween(ALU.COOLDOWN)
 		stopAsaltador()
-		hum:Stop()
-		table.clear(heldLookKeys)
-		if def then
-			playSound(def.scareSound, def.scareVolume, 1)
-		elseif typeId == "asaltador" then
-			playSound(ASA.SOUNDS.Grito, 1, 1)
-		elseif typeId == "corredor" then
-			if RUN.SCARE_SOUND ~= "" then
-				playSound(RUN.SCARE_SOUND, RUN.SCARE_VOLUME, 1)
-			end
-		else
-			playSound(BOB.SOUNDS.Susto, 1, 1)
-		end
+		nextAsaltAt = now() + randomBetween(ASA.COOLDOWN)
+		removeCorrMannequin()
+		nextCorrMannequinAt = now() + randomBetween(MAN.COOLDOWN)
+		stopSign()
+		nextSignAt = nil
+		shieldBlock = nil
+		nextBobAt = now() + randomBetween(BOB.COOLDOWN)
+		updateWorld()
+		updateItemSpawns()
+		lastColumn = math.floor(state.x)
 	end
 
-	function canRestart(): boolean
-		return gameOver ~= nil and now() - gameOver.at > gameOver.duration + 1.2
-	end
-
-	function updateGameOver()
-		deathGui.Enabled = gameOver ~= nil
-		hud.Enabled = gameOver == nil
-		darkGui.Enabled = gameOver == nil
-		if not gameOver then
+	-- ── Teclado ──
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if processed then
 			return
 		end
-		deathView.Position = view.Position
-		deathView.Size = view.Size
-		local t = now() - gameOver.at
-		local inScare = t < gameOver.duration
-		deathTitle.Visible = not inScare
-		deathSub.Visible = not inScare
-		deathSteps.Visible = not inScare
-		deathRetry.Visible = false
-		scareFlash.Visible = false
-		if inScare and gameOver.style == "sombra" then
-			-- Susto de Boba: oscuridad, la figura parpadea chiquita a lo lejos... y de
-			-- golpe el ojo llena la pantalla y se sigue acercando
-			scareBlack.Visible = false
-			scareWhite.Visible = false
-			local def = Config.ENTITY_TYPES.sombra
-			local aspect = def.sprite.w / def.sprite.h
-			scareImg.Image = gameOver.look.scare
-			scareImg.ImageRectSize = Vector2.zero
-			scareImg.ImageRectOffset = Vector2.zero
-			scareImg.ImageColor3 = Color3.new(1, 1, 1)
-			local hitAt = 0.8 -- coincide con el golpe de sonidos/sustos/boba.mp3
-			if t < hitAt then
-				showStatic(0, 0)
-				local h = viewH * (0.25 + t * 0.25)
-				scareImg.Visible = math.random() < 0.35
-				scareImg.Size = UDim2.fromOffset(h * aspect, h)
-				scareImg.Position = UDim2.fromOffset(viewW / 2, viewH / 2)
+		local key = input.KeyCode
+		if gameOver then
+			if key == Enum.KeyCode.W and canRestart() then
+				resetGame()
+			end
+			return
+		end
+		if dialogue then
+			if key == Enum.KeyCode.E or key == Enum.KeyCode.Space then
+				advanceDialogue()
+			elseif key == Enum.KeyCode.One or key == Enum.KeyCode.KeypadOne then
+				chooseDialogue(1)
+			elseif key == Enum.KeyCode.Two or key == Enum.KeyCode.KeypadTwo then
+				chooseDialogue(2)
+			end
+			if
+				key == Enum.KeyCode.E
+				or key == Enum.KeyCode.Space
+				or key == Enum.KeyCode.One
+				or key == Enum.KeyCode.Two
+				or key == Enum.KeyCode.KeypadOne
+				or key == Enum.KeyCode.KeypadTwo
+				or key == Enum.KeyCode.W
+			then
 				return
 			end
-			local k = t - hitAt
-			local h = viewH * (2.6 + k * 0.5)
-			local w = h * aspect
-			local eye = def.scareEye
-			local shake = 14 * math.max(0.25, 1 - k) * (viewH / 450)
-			-- la imagen se ubica por su centro: se corre para que el ojo quede en el medio
-			scareImg.Visible = true
-			scareImg.Size = UDim2.fromOffset(w, h)
-			scareImg.Position = UDim2.fromOffset(
-				viewW / 2 + w * (0.5 - eye[1]) + (math.random() - 0.5) * shake,
-				viewH / 2 + h * (0.5 - eye[2]) + (math.random() - 0.5) * shake
-			)
-			scareFlash.Visible = math.random() < 0.3
-			showStatic(10, 0.12)
+		end
+		if key == Enum.KeyCode.W and corrMannequin then
+			toast = { text = "道を ふさがれている", untilTime = now() + 1.5 } -- el maniquí bloquea el camino
 			return
 		end
-		if inScare and gameOver.style == "asaltador" then
-			-- la cara encima, temblando, con cortes rojos
-			scareBlack.Visible = false
-			scareWhite.Visible = false
-			showStatic(0, 0)
-			local AS = ASA.SHEET
-			local h = viewH * (1.15 + t * 0.12)
-			local w = h * AS.w / AS.h
-			scareImg.Visible = true
-			scareImg.Image = ASA.IMAGE
-			scareImg.ImageRectSize = Vector2.new(AS.w, AS.h)
-			scareImg.ImageRectOffset = asaltFrameOffset(math.floor(t * 12) % AS.frames)
-			scareImg.ImageColor3 = if math.random() < 0.2 then Color3.fromRGB(190, 110, 110) else Color3.new(1, 1, 1)
-			scareImg.Size = UDim2.fromOffset(w, h)
-			scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 30, viewH / 2 + (math.random() - 0.5) * 20)
+		if signFreeze and (key == Enum.KeyCode.W or key == Enum.KeyCode.C or LOOK_KEYS[key]) then
+			signFreeze.denied = now() -- sancionado: no te podés mover ni mirar
 			return
 		end
-		if inScare and gameOver.style == "corredor" then
-			-- Susto del Corredor: negro, un destello y la cara clavada de frente,
-			-- quieta, que se acerca muy despacio. Cortes secos a rojo y a negativo.
-			scareBlack.Visible = false
-			local hit = RUN.SCARE_HIT -- golpe del audio
-			if t < hit then
-				scareImg.Visible = false
-				scareWhite.Visible = false
-				showStatic(0, 0)
-				return
+		if key == Enum.KeyCode.W and not state.hide and sign and sign.phase == "rojo" then
+			signCaughtYou() -- avanzaste en rojo: no hay paso, hay sanción
+			return
+		end
+		if key == Enum.KeyCode.C then
+			if state.hide then
+				exitNiche()
+			else
+				enterNiche()
 			end
-			local k = t - hit
-			if k < 0.06 then
-				scareImg.Visible = false
-				scareWhite.Visible = true
-				showStatic(0, 0)
-				return
-			end
-			local h = viewH * (1.75 + k * 0.1) -- acercamiento lento
-			local w = h * RSHEET.w / RSHEET.h
-			-- centrada en los ojos; apenas un temblor de 1 px
-			local x = viewW / 2 - w * 0.5 + (math.random() - 0.5) * 2
-			local y = viewH * 0.42 - h * 0.3 + (math.random() - 0.5) * 2
-			local cut = math.floor(k / 0.11) % 7 -- cortes secos, no titileo constante
-			scareWhite.Visible = cut == 5
-			scareImg.Visible = true
-			scareImg.Image = if cut == 5 then RUN.NEGATIVE else RUN.IMAGE
-			scareImg.ImageRectSize = Vector2.new(RSHEET.w, RSHEET.h)
-			scareImg.ImageRectOffset = runnerFrameOffset(runnerFrameIndex())
-			scareImg.ImageColor3 = if cut == 3 then Color3.fromRGB(255, 40, 40) else Color3.new(1, 1, 1)
-			scareImg.Size = UDim2.fromOffset(w, h)
-			scareImg.Position = UDim2.fromOffset(x + w / 2, y + h / 2)
-			-- al final se apaga en negro
-			scareBlack.Visible = k > 4.0
-			scareBlack.BackgroundTransparency = 1 - math.min(1, (k - 4.0) / 0.5)
-			showStatic(8, 0.1)
 			return
 		end
-		if inScare and gameOver.style == "muneca" then
-			-- Susto de la Muñeca: destello blanco, la cara se abalanza de golpe y
-			-- queda temblando, con parpadeos en negativo
-			scareBlack.Visible = false
-			if t < 0.07 then
-				scareWhite.Visible = true
-				scareImg.Visible = false
-				showStatic(0, 0)
-				return
-			end
-			local lunge = math.min(1, (t - 0.07) / 0.3)
-			local eased = lunge * lunge
-			local scale = 0.35 + eased * 1.35 + math.max(0, t - 0.37) * 0.15
-			local shake = (6 + 22 * (1 - math.min(1, t / 1.5))) * (viewH / 450)
-			local h = viewH * scale
-			local negative = t > 0.4 and math.random() < 0.25
-			scareWhite.Visible = negative
-			scareImg.Visible = true
-			scareImg.Image = if negative then gameOver.look.negative else gameOver.look.scare
-			scareImg.ImageRectSize = Vector2.zero
-			scareImg.ImageRectOffset = Vector2.zero
-			scareImg.ImageColor3 = Color3.new(1, 1, 1)
-			scareImg.Size = UDim2.fromOffset(h, h)
-			scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * shake, viewH / 2 + (math.random() - 0.5) * shake)
-			showStatic(14, 0.15)
-			return
+		if state.hide and (key == Enum.KeyCode.W or LOOK_KEYS[key]) then
+			return -- escondido no se camina ni se mira a los costados
 		end
-		scareWhite.Visible = false
-		if inScare then
-			scareImg.Image = BOB.SCARE_IMAGE
-			scareImg.ImageRectSize = Vector2.new(SHEET.w, SHEET.h)
-			local k = t - 0.3
-			local showing = k >= 0 -- los primeros 0,3 s: negro
-			scareImg.Visible = showing
-			scareBlack.Visible = showing
-			if not showing then
-				showStatic(0, 0)
-				return
-			end
-			-- el ojo pegado a la pantalla, parpadeando el triple de rápido,
-			-- metiéndose en la pupila
-			local scale = 1.3 + k * k * 1.6
-			local h = viewH * scale
-			local w = h * SHEET.w / SHEET.h
-			local shake = 16 * math.max(0.2, 1 - k) * (viewH / 450)
-			scareImg.Size = UDim2.fromOffset(w, h)
-			scareImg.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * shake, viewH / 2 + (math.random() - 0.5) * shake)
-			scareImg.ImageRectOffset = bobFrameOffset(bobFrameIndex(3))
-			-- venas rojas que laten
-			scareImg.ImageColor3 = if math.random() < 0.45 then Color3.fromRGB(255, 70, 70) else Color3.new(1, 1, 1)
-			-- al final se apaga en negro
-			scareBlack.BackgroundTransparency = if k > 1.2 then 1 - math.min(1, (k - 1.2) / 0.5) else 1
-			showStatic(10, 0.12)
-			return
+		if key == Enum.KeyCode.W then
+			startStep()
+		elseif key == Enum.KeyCode.E then
+			tryPickup()
+		elseif key == Enum.KeyCode.F then
+			toggleFlashlight()
+		elseif key == Enum.KeyCode.M then
+			toggleMap()
+		elseif key == Enum.KeyCode.Tab then
+			inventoryUi.visible = not inventoryUi.visible
+		elseif LOOK_KEYS[key] and not table.find(heldLookKeys, key) then
+			table.insert(heldLookKeys, key)
 		end
-		scareImg.Visible = false
-		scareBlack.Visible = false
-		for _, l in staticLines do
-			l.Visible = false
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		local i = table.find(heldLookKeys, input.KeyCode)
+		if i then
+			table.remove(heldLookKeys, i)
 		end
-		-- pantalla final: frase según quién te atrapó
-		local finish = t - gameOver.duration
-		local fade = math.min(1, finish / 1.6)
-		local flicker = if math.random() < 0.06 then 0.4 else 1 -- parpadea como una lámpara mala
-		deathTitle.Text = gameOver.title
-		deathTitle.TextSize = math.round(math.min(viewW, viewH) * 0.075)
-		deathTitle.TextTransparency = 1 - fade * flicker
-		deathTitle.Position = UDim2.fromOffset(viewW / 2, viewH / 2 - 14)
-		deathSub.Text = gameOver.sub
-		deathSub.TextTransparency = 1 - 0.75 * fade
-		deathSub.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 26)
-		deathSteps.Text = string.format("%d 歩", gameOver.steps)
-		deathSteps.TextTransparency = 1 - 0.6 * fade
-		deathSteps.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 54)
-		if finish > 1.2 then
-			deathRetry.Visible = true
-			deathRetry.TextTransparency = 1 - (0.35 + 0.25 * math.sin(t * 3))
-			deathRetry.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 96)
-		end
-	end
-end -- muerte
+	end)
 
--- ─────────────────────────────────────────────────────────────
--- MOVIMIENTO Y CÁMARA
--- ─────────────────────────────────────────────────────────────
-local function startStep()
-	if state.hide then
-		return
-	end
-	if state.move or state.lookTarget ~= 0 or math.abs(state.lookOffset) > 0.01 then
-		return
-	end
-	local nextX = math.floor(state.x) + 1
-	if not Corridor.isOpen(nextX, CY) then
-		return
-	end
-	state.move = { fromX = state.x, toX = state.x + 1, t = 0, sound = false }
-	state.step += 1
-end
-
-local function updateLook(dt: number)
-	local target = 0
-	for i = #heldLookKeys, 1, -1 do
-		local key = heldLookKeys[i]
-		if canLook(key) then
-			target = LOOK_KEYS[key].angle
-			break
-		end
-	end
-	-- Modo de prueba (solo desde la línea de comandos de Studio):
-	--   workspace:SetAttribute("PruebaMirar", -math.pi/2)  -> fija hacia dónde mira
-	local forced = workspace:GetAttribute("PruebaMirar")
-	if typeof(forced) == "number" then
-		target = forced
-	end
-	local hideTarget = hideLookTarget()
-	if hideTarget then
-		target = hideTarget
-	end
-	state.lookTarget = target
-	local k = 1 - (1 - Config.LOOK_SMOOTH) ^ (dt * 60)
-	state.lookOffset += (target - state.lookOffset) * k
-	if math.abs(target - state.lookOffset) < 0.001 then
-		state.lookOffset = target
-	end
-end
-
-local function updateMove(dt: number)
-	local m = state.move
-	if not m then
-		state.bob *= 0.82 ^ (dt * 60)
-		return
-	end
-	m.t = math.min(1, m.t + dt / Config.STEP_TIME)
-	if not m.sound and m.t >= 0.55 then
-		m.sound = true
-		playFootstep()
-	end
-	local e = m.t * m.t * (3 - 2 * m.t)
-	state.x = m.fromX + (m.toX - m.fromX) * e
-	state.bob = math.sin(m.t * math.pi) * Config.BOB_HEIGHT
-	if m.t >= 1 then
-		state.x = m.toX
-		state.move = nil
-	end
-end
-
-local function updateCamera()
-	camera.CameraType = Enum.CameraType.Scriptable
-	camera.FieldOfViewMode = Enum.FieldOfViewMode.Vertical
-	local yaw = state.angle + state.lookOffset
-	local pos = Vector3.new(state.x * C, Config.EYE_HEIGHT + state.bob, state.y * C)
-	camera.CFrame = CFrame.lookAt(pos, pos + Vector3.new(math.cos(yaw), 0, math.sin(yaw)))
-	sky.Position = Vector3.new(pos.X, 60, pos.Z)
-end
-
-local function updateHud()
-	stepsLabel.Text = string.format("%d 歩", state.step)
-	local forward = state.lookTarget == 0 and not state.move and not state.hide
-	leftHint.Visible = forward and canLook(Enum.KeyCode.A)
-	rightHint.Visible = forward and canLook(Enum.KeyCode.D)
-	-- aviso para recoger
-	local it = itemInView()
-	if it then
-		queuePrompt("E", it.def.name .. "を拾う")
-	end
-	-- esconderse (drawRunnerHud de la web)
-	if hideSideAvailable() then
-		queuePrompt("C", "隠れる")
-	elseif state.hide and state.hide.phase == "dentro" and not runner then
-		queuePrompt("C", "隙間から出る")
-	end
-	-- mensaje temporal (se apaga en el último medio segundo)
-	if toast and now() < toast.untilTime then
-		toastLabel.Visible = true
-		toastLabel.Text = toast.text
-		toastLabel.TextTransparency = 1 - 0.85 * math.min(1, (toast.untilTime - now()) / 0.5)
-	else
-		toastLabel.Visible = false
-	end
-	flushPrompts(viewH)
-end
-
--- ── Volver a empezar (la web recarga la página: todo de cero) ──
-local lastColumn = 1
-local function resetGame()
-	gameOver = nil
-	state.x = 1.5
-	state.lookOffset = 0
-	state.lookTarget = 0
-	state.step = 0
-	state.move = nil
-	state.bob = 0
-	table.clear(inventory)
-	for _, it in items do
-		it.part:Destroy()
-	end
-	table.clear(items)
-	table.clear(spawnedOnce)
-	flashlight.on = false
-	flashlight.intensity = 1
-	flashlight.flickerUntil = 0
-	hum:Stop()
-	mapVisible = false
-	inventoryUi.visible = true
-	inventoryUi.progress = 1
-	toast = nil
-	destroyBobAudio()
-	bob = nil
-	destroyEntityAudio()
-	entity = nil
-	nextEntityAt = now() + randomBetween(ENT.COOLDOWN)
-	state.hide = nil
-	state.y = CY + 0.5
-	stopRunnerAudio()
-	runner = nil
-	nextRunnerAt = now() + randomBetween(RUN.COOLDOWN)
-	stopWatcherAudio()
-	watcher = nil
-	nextWatcherAt = now() + randomBetween(OBS.COOLDOWN)
-	stopKidAudio()
-	kid = nil
-	nextKidAt = now() + randomBetween(NINO.COOLDOWN)
-	table.clear(kidRolledColumns)
-	stopHallucination()
-	nextHalluAt = now() + randomBetween(ALU.COOLDOWN)
-	stopAsaltador()
-	nextAsaltAt = now() + randomBetween(ASA.COOLDOWN)
-	nextBobAt = now() + randomBetween(BOB.COOLDOWN)
+	-- ── Bucle principal ──
 	updateWorld()
 	updateItemSpawns()
 	lastColumn = math.floor(state.x)
-end
-
--- ── Teclado ──
-UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then
-		return
-	end
-	local key = input.KeyCode
-	if gameOver then
-		if key == Enum.KeyCode.W and canRestart() then
-			resetGame()
+	RunService.RenderStepped:Connect(function(dt)
+		applyBobAudio(dt)
+		applyEntityAudio(dt)
+		applyWatcherAudio(dt)
+		applyRunnerAudio(dt)
+		leftEar.CFrame = camera.CFrame * CFrame.new(-4, 0, 0)
+		if gameOver then
+			layoutScreen()
+			updateBobVisual()
+			updateEntityVisual()
+			updateWatcherVisual()
+			updateRunnerVisual()
+			updateKidVisual()
+			updateHallucinationVisual()
+			updateAsaltadorVisual()
+			updateCorrMannequinVisual()
+			updateDialogueVisual()
+			updateSignVisual()
+			updateShieldVisual()
+			updateGameOver()
+			return
 		end
-		return
-	end
-	if key == Enum.KeyCode.C then
-		if state.hide then
-			exitNiche()
-		else
-			enterNiche()
+		-- Modo de prueba: workspace:SetAttribute("PruebaIr", 40) -> salta a la columna 40
+		local go = workspace:GetAttribute("PruebaIr")
+		if typeof(go) == "number" then
+			workspace:SetAttribute("PruebaIr", nil)
+			state.move = nil
+			state.x = math.floor(go) + 0.5
+			state.step = math.floor(go) - 1
 		end
-		return
-	end
-	if state.hide and (key == Enum.KeyCode.W or LOOK_KEYS[key]) then
-		return -- escondido no se camina ni se mira a los costados
-	end
-	if key == Enum.KeyCode.W then
-		startStep()
-	elseif key == Enum.KeyCode.E then
-		tryPickup()
-	elseif key == Enum.KeyCode.F then
-		toggleFlashlight()
-	elseif key == Enum.KeyCode.M then
-		toggleMap()
-	elseif key == Enum.KeyCode.Tab then
-		inventoryUi.visible = not inventoryUi.visible
-	elseif LOOK_KEYS[key] and not table.find(heldLookKeys, key) then
-		table.insert(heldLookKeys, key)
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-	local i = table.find(heldLookKeys, input.KeyCode)
-	if i then
-		table.remove(heldLookKeys, i)
-	end
-end)
-
--- ── Bucle principal ──
-updateWorld()
-updateItemSpawns()
-lastColumn = math.floor(state.x)
-RunService.RenderStepped:Connect(function(dt)
-	applyBobAudio(dt)
-	applyEntityAudio(dt)
-	applyWatcherAudio(dt)
-	applyRunnerAudio(dt)
-	leftEar.CFrame = camera.CFrame * CFrame.new(-4, 0, 0)
-	if gameOver then
+		-- Modo de prueba: workspace:SetAttribute("PruebaPuerta", true) -> el pasillo sigue
+		-- después de la puerta del paso 1000 (hasta que la tienda esté en Roblox)
+		if workspace:GetAttribute("PruebaPuerta") then
+			workspace:SetAttribute("PruebaPuerta", nil)
+			Corridor.doorPassed = true
+			for cx, model in columns do
+				model:Destroy()
+				columns[cx] = nil
+			end
+			updateWorld()
+		end
+		-- Modo de prueba: workspace:SetAttribute("PruebaDar", "linterna") -> te da ese objeto
+		local give = workspace:GetAttribute("PruebaDar")
+		if typeof(give) == "string" then
+			workspace:SetAttribute("PruebaDar", nil)
+			if Config.ITEMS[give] and not has(give) then
+				table.insert(inventory, give)
+			end
+		end
+		local cinematic = corrMannequin ~= nil and corrMannequin.phase == "zoom"
+		if not cinematic then
+			updateLook(dt)
+			updateMove(dt)
+		end
+		updateHide(dt)
+		updateDialogue(dt)
+		updateFlashlight(dt)
+		local col = math.floor(state.x)
+		if col ~= lastColumn then
+			lastColumn = col
+			updateWorld()
+			updateItemSpawns()
+		end
 		layoutScreen()
+		updateCamera()
+		updateBob(dt)
+		if not gameOver then
+			updateEntities(dt)
+		end
+		if not gameOver then
+			updateWatcher(dt)
+			updateRunner(dt)
+			updateKid(dt)
+			updateHallucination(dt)
+			updateCorrMannequin(dt)
+			updateSign(dt)
+		end
+		if not gameOver then
+			updateAsaltador(dt)
+		end
+		if gameOver then
+			return -- te atrapó este mismo cuadro
+		end
+		updateItemVisuals()
 		updateBobVisual()
 		updateEntityVisual()
 		updateWatcherVisual()
@@ -3428,64 +4555,14 @@ RunService.RenderStepped:Connect(function(dt)
 		updateKidVisual()
 		updateHallucinationVisual()
 		updateAsaltadorVisual()
+		updateCorrMannequinVisual()
+		updateDialogueVisual()
+		updateSignVisual()
+		updateShieldVisual()
+		updateLighting()
+		updateHud()
+		updateInventory(dt)
+		updateMinimap()
 		updateGameOver()
-		return
-	end
-	-- Modo de prueba: workspace:SetAttribute("PruebaIr", 40) -> salta a la columna 40
-	local go = workspace:GetAttribute("PruebaIr")
-	if typeof(go) == "number" then
-		workspace:SetAttribute("PruebaIr", nil)
-		state.move = nil
-		state.x = math.floor(go) + 0.5
-		state.step = math.floor(go) - 1
-	end
-	-- Modo de prueba: workspace:SetAttribute("PruebaDar", "linterna") -> te da ese objeto
-	local give = workspace:GetAttribute("PruebaDar")
-	if typeof(give) == "string" then
-		workspace:SetAttribute("PruebaDar", nil)
-		if Config.ITEMS[give] and not has(give) then
-			table.insert(inventory, give)
-		end
-	end
-	updateLook(dt)
-	updateMove(dt)
-	updateHide(dt)
-	updateFlashlight(dt)
-	local col = math.floor(state.x)
-	if col ~= lastColumn then
-		lastColumn = col
-		updateWorld()
-		updateItemSpawns()
-	end
-	layoutScreen()
-	updateCamera()
-	updateBob(dt)
-	if not gameOver then
-		updateEntities(dt)
-	end
-	if not gameOver then
-		updateWatcher(dt)
-		updateRunner(dt)
-		updateKid(dt)
-		updateHallucination(dt)
-	end
-	if not gameOver then
-		updateAsaltador(dt)
-	end
-	if gameOver then
-		return -- te atrapó este mismo cuadro
-	end
-	updateItemVisuals()
-	updateBobVisual()
-	updateEntityVisual()
-	updateWatcherVisual()
-	updateRunnerVisual()
-	updateKidVisual()
-	updateHallucinationVisual()
-	updateAsaltadorVisual()
-	updateLighting()
-	updateHud()
-	updateInventory(dt)
-	updateMinimap()
-	updateGameOver()
-end)
+	end)
+end)()
