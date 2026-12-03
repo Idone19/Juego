@@ -103,6 +103,7 @@ licencia CC0 (ver `imagenes/LEEME.txt`). No usar los IDs viejos de "muneca",
 | corredor_cuadros.png (16 cuadros a la mitad, 4x4) | 105041035325595 |
 | corredor_negativo.png | 104090278986005 |
 | corredor_grito.mp3 (sonidos/sustos/corredor.mp3) | 139820999999758 — **marcado como infracción, no usar** |
+| corredor_grito_sintetizado.wav (el grito que la web genera por código) | 96809953640085 |
 | sonidos/corredor/footstep00..09.ogg | 73210051838908, 133075893691934, 74576686696192, 124809828274731, 78476559504561, 111777925062414, 91867950149841, 71409365778856, 103414419978298, 133980465639354 |
 | corredor_pisoton / jadeo / retumbo / pasa | 94935955141683, 132014338322384, 119735411830987, 129864242848864 |
 | corredor_balbuceo1..6 | 129177799678517, 115995894088905, 136133734250440, 121502157601866, 99826089452627, 111350600354793 |

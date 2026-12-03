@@ -256,9 +256,12 @@ Config.CORREDOR = {
 	IMAGE = "rbxassetid://105041035325595",
 	NEGATIVE = "rbxassetid://104090278986005",
 	-- El grito de la web (sonidos/sustos/corredor.mp3) fue marcado por Roblox
-	-- como infracción: no se usa. Vacío = el susto queda sin grito por ahora.
-	SCARE_SOUND = "",
-	SCARE_VOLUME = 0.75,
+	-- como infracción: no se usa. En su lugar va el grito que la web genera por
+	-- código cuando no tiene el archivo (jadeo, golpe, huesos y alarido), que
+	-- tiene su golpe a los 0,36 s.
+	SCARE_SOUND = "rbxassetid://96809953640085",
+	SCARE_VOLUME = 1.0,
+	SCARE_HIT = 0.36,
 	SCARE_DURATION = 4.6,
 	SOUNDS = {
 		Pasos = { -- sonidos/corredor/footstep00..09.ogg

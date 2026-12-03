@@ -114,6 +114,25 @@ local function playSfx(name: string, delay: number?, volumeScale: number?)
 	end
 end
 
+-- Los gritos de los sustos se cargan al empezar, así suenan en el momento justo
+task.spawn(function()
+	local ids = { Config.BOB.SOUNDS.Susto, Config.CORREDOR.SCARE_SOUND }
+	for _, def in Config.ENTITY_TYPES do
+		table.insert(ids, def.scareSound)
+	end
+	local list = {}
+	for _, id in ids do
+		if id ~= "" then
+			local snd = Instance.new("Sound")
+			snd.SoundId = id
+			table.insert(list, snd)
+		end
+	end
+	pcall(function()
+		game:GetService("ContentProvider"):PreloadAsync(list)
+	end)
+end)
+
 local function playFootstep()
 	local list = Config.SOUNDS.Pasos
 	if #list == 0 then
@@ -2415,7 +2434,7 @@ do
 			-- Susto del Corredor: negro, un destello y la cara clavada de frente,
 			-- quieta, que se acerca muy despacio. Cortes secos a rojo y a negativo.
 			scareBlack.Visible = false
-			local hit = if RUN.SCARE_SOUND ~= "" then 0.12 else 0.36 -- golpe del audio
+			local hit = RUN.SCARE_HIT -- golpe del audio
 			if t < hit then
 				scareImg.Visible = false
 				scareWhite.Visible = false
