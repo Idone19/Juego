@@ -78,3 +78,32 @@ licencia CC0 (ver `imagenes/LEEME.txt`). No usar los IDs viejos de "muneca",
 | muneca_risita1..3.wav | 90690576231743, 116774654910590, 122720603494775 |
 | muneca_castaneteo.wav (bucle) | 129959306918427 |
 | muneca_pitido.wav (bucle) | 119842035921541 |
+
+## Boba
+
+| Archivo | ID |
+|---|---|
+| boba.png (Entidad2.png difuminada) | 131144329425453 |
+| boba_susto.png (Entidad2.png) | 123860269921246 |
+| boba_grito.mp3 (sonidos/sustos/boba.mp3) | 113969812029081 |
+| boba_respiracion.wav / boba_retumbo.wav / boba_estertor.wav / boba_acorde.wav | 121299236491337, 74212439893823, 109237746967423, 93880633764114 |
+
+## El Observador
+
+| Archivo | ID |
+|---|---|
+| observador.png | 71780579490477 |
+| observador_viento.wav / observador_pitido.wav | 129903752707995, 122158552670747 |
+| observador_susurro.wav / observador_eco.wav | 105133915606767, 135809205165837 |
+
+## El Corredor
+
+| Archivo | ID |
+|---|---|
+| corredor_cuadros.png (16 cuadros a la mitad, 4x4) | 105041035325595 |
+| corredor_negativo.png | 104090278986005 |
+| corredor_grito.mp3 (sonidos/sustos/corredor.mp3) | 139820999999758 — **marcado como infracción, no usar** |
+| sonidos/corredor/footstep00..09.ogg | 73210051838908, 133075893691934, 74576686696192, 124809828274731, 78476559504561, 111777925062414, 91867950149841, 71409365778856, 103414419978298, 133980465639354 |
+| corredor_pisoton / jadeo / retumbo / pasa | 94935955141683, 132014338322384, 119735411830987, 129864242848864 |
+| corredor_balbuceo1..6 | 129177799678517, 115995894088905, 136133734250440, 121502157601866, 99826089452627, 111350600354793 |
+| corredor_huesos1..3 | 124727795285356, 70706588343460, 101407062170174 |

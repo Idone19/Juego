@@ -218,6 +218,81 @@ Config.ENTITY_TYPES = {
 }
 Config.ENTITY_POOL = { "muneca", "sombra" }
 
+-- ─────────────────────────────────────────────────────────────
+-- EL OBSERVADOR (WATCHER de la web): no mata, solo incomoda. Se asoma desde
+-- un hueco IZQUIERDO, lejos, susurra "I see you" y vuelve a esconderse.
+-- ─────────────────────────────────────────────────────────────
+Config.OBSERVADOR = {
+	MIN_STEPS = 20,
+	COOLDOWN = { 25, 55 },
+	DISTANCE = { 5, 9 }, -- casillas adelante
+	HIDE_DISTANCE = 3, -- si te acercás a menos de esto, se esconde
+	HEIGHT = 1.0, -- en alturas de pared
+	FACE_FRACTION = 0.38, -- parte de la imagen que ocupa la media cara
+	IMAGE = "rbxassetid://71780579490477", -- imagenes/Observador.png (288x512)
+	SPRITE = { w = 288, h = 512 },
+	SOUNDS = {
+		Viento = "rbxassetid://129903752707995", -- bucle de 7,69 s (silbido con vaivén)
+		Pitido = "rbxassetid://122158552670747", -- bucle: 5200 + 5207 Hz a 0,035
+		Susurro = "rbxassetid://105133915606767", -- "I see you" al oído
+		Eco = "rbxassetid://135809205165837", -- su eco, desde donde está él
+	},
+}
+
+-- ─────────────────────────────────────────────────────────────
+-- EL CORREDOR (RUNNER de la web): desde el paso 600 se oyen, muy lejos
+-- adelante, pasos de alguien que viene corriendo. A los 10 s llega. Solo se
+-- salva quien se esconde en un hueco (mirarlo con A / D y apretar C).
+-- ─────────────────────────────────────────────────────────────
+Config.CORREDOR = {
+	MIN_STEPS = 600,
+	COOLDOWN = { 45, 90 },
+	WARNING = 10, -- segundos hasta que llega
+	START_AHEAD = 32, -- casillas adelante donde arranca
+	HEIGHT = 1.05,
+	ELEVATION = 0.12,
+	-- hoja de cuadros a la mitad del tamaño de la web (Roblox no acepta más de 1024 px)
+	SHEET = { frames = 16, columns = 4, w = 249, h = 200, frameMs = 80 },
+	IMAGE = "rbxassetid://105041035325595",
+	NEGATIVE = "rbxassetid://104090278986005",
+	-- El grito de la web (sonidos/sustos/corredor.mp3) fue marcado por Roblox
+	-- como infracción: no se usa. Vacío = el susto queda sin grito por ahora.
+	SCARE_SOUND = "",
+	SCARE_VOLUME = 0.75,
+	SCARE_DURATION = 4.6,
+	SOUNDS = {
+		Pasos = { -- sonidos/corredor/footstep00..09.ogg
+			"rbxassetid://73210051838908",
+			"rbxassetid://133075893691934",
+			"rbxassetid://74576686696192",
+			"rbxassetid://124809828274731",
+			"rbxassetid://78476559504561",
+			"rbxassetid://111777925062414",
+			"rbxassetid://91867950149841",
+			"rbxassetid://71409365778856",
+			"rbxassetid://103414419978298",
+			"rbxassetid://133980465639354",
+		},
+		Pisoton = "rbxassetid://94935955141683", -- golpe grave (volumen 1)
+		Jadeo = "rbxassetid://132014338322384", -- "hh" (volumen 1)
+		Retumbo = "rbxassetid://119735411830987", -- bucle: sierra 36 Hz (volumen 1)
+		Balbuceos = {
+			"rbxassetid://129177799678517",
+			"rbxassetid://115995894088905",
+			"rbxassetid://136133734250440",
+			"rbxassetid://121502157601866",
+			"rbxassetid://99826089452627",
+			"rbxassetid://111350600354793",
+		},
+		Huesos = { -- ráfagas de crujidos (grabadas a 0,5)
+			"rbxassetid://124727795285356",
+			"rbxassetid://70706588343460",
+			"rbxassetid://101407062170174",
+		},
+		Pasa = "rbxassetid://129864242848864", -- cuando pasa al lado tuyo escondido
+	},
+}
+
 Config.STEPS_TO_MAX_TENSION = 300
 Config.SHOP_CALM_COLUMNS = 40 -- antes de la puerta no aparecen entidades
 
@@ -225,7 +300,8 @@ Config.SHOP_CALM_COLUMNS = 40 -- antes de la puerta no aparecen entidades
 Config.DEATH_LINES = {
 	muneca = { "ずっといっしょにあそぼう", "もうわたしのにんぎょう" },
 	sombra = { "見てはいけなかった", "今度は彼女があなたを見ている" },
-	ojo ={ "ずっと後ろにいた", "一度も目を離さなかった" },
+	ojo = { "ずっと後ろにいた", "一度も目を離さなかった" },
+	corredor = { "隠れる場所はなかった", "息の音が聞こえた" },
 }
 Config.DEATH_SUBLINES = {
 	"誰も探しに来ない。",
