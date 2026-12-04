@@ -778,6 +778,29 @@ Config.MONEDAS = {
 }
 
 -- ─────────────────────────────────────────────────────────────
+-- OFERTAS: cada 500 pasos aparece una "ventana de error" para comprar con monedas
+--   paso 500 (antes de la puerta): escudo y llave
+--   desde el paso 1500: escudo (si no lo tenés) y un boost de pasos x2…x7 por 1 minuto
+-- Los pasos se cuentan caminados de verdad (las casillas), así el boost no
+-- adelanta las ventanas ni la dificultad.
+-- ─────────────────────────────────────────────────────────────
+Config.OFERTAS = {
+	EVERY = 500,
+	PRECIO = { escudo = 3, llave = 4 },
+	BOOST_SECONDS = 60,
+	-- el boost que se ofrece crece con la distancia: 1500 -> x2, 2000 -> x3 … 4000 -> x7
+	BOOST_PRICE = { [2] = 3, [3] = 4, [4] = 5, [5] = 6, [6] = 7, [7] = 8 },
+	SONIDO = "rbxassetid://9113085764", -- Alarm Buzzer 5 (Pro Sound Effects): zumbido de error
+	GRACE = 4, -- segundos sin entidades nuevas después de cerrar la ventana
+}
+
+-- Más pasos, entidades más seguidas (pero siempre pasable): desde el paso 1000,
+-- cada 1000 pasos caminados las esperas entre apariciones bajan un 8 %, con un
+-- tope de 35 %. Con 2 entidades a la vez el aumento se frena a la mitad, y con
+-- 3 no aparece ninguna nueva (como la presión de los huecos).
+Config.AGRESIVIDAD = { DESDE = 1000, POR_MIL = 0.08, TOPE = 0.35 }
+
+-- ─────────────────────────────────────────────────────────────
 -- MENÚ
 -- ─────────────────────────────────────────────────────────────
 Config.TITULO = "RUNSteps"

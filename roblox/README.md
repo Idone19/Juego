@@ -113,3 +113,16 @@ subidas por mes según la cuenta.
 - En la pantalla de muerte, M vuelve al menú.
 - Prueba: `workspace:SetAttribute("PruebaMenu", "opciones")` (también `rankings`, `mios`, `donaciones`,
   `lista:mundial`, `lista:semanal`, `lista:donadores`, `filtro:20`, `idioma:es`, `jugar`).
+
+## Compras con monedas (ventana de error cada 500 pasos)
+
+- `src/client/Ventana.luau` dibuja la ventana; la lógica está en el bloque `ofertas` de `Main.client.luau`.
+- Paso 500: escudo (3) y llave (4). Desde el paso 1500 (en el 1000 está la puerta): escudo si no lo tenés
+  y un boost de pasos por 1 minuto (1500 → x2, 2000 → x3 … 4000 → x7; cuesta x+1 monedas). Con escudo: dos boosts.
+- Se cuentan los pasos caminados (casillas), así el boost no adelanta ventanas ni dificultad.
+- La ventana espera a que no haya entidades; abierta no se camina ni aparece nada, y después hay 4 s de gracia.
+- Dificultad (`Config.AGRESIVIDAD`): desde el paso 1000, cada 1000 pasos las esperas entre entidades bajan
+  un 8 % (tope 35 %); con 2 entidades el aumento se frena y con 3 no aparece ninguna.
+- Las monedas las guarda el servidor (`Moneda`, `Comprar`); con el juego publicado se conservan entre partidas.
+- Pruebas: `PruebaMonedas` (fija el saldo, solo Studio), `PruebaOferta` (abre la de ese paso),
+  `PruebaComprar` (1, 2 o 3 = cancelar).

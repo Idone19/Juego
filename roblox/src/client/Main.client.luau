@@ -20,6 +20,7 @@ local Corridor = require(Shared:WaitForChild("Corridor"))
 local Lang = require(Shared:WaitForChild("Lang"))
 local L = Lang.t -- traduce una frase al idioma elegido (ver Lang.luau)
 local Menu = require(script.Parent:WaitForChild("Menu"))
+local Ventana = require(script.Parent:WaitForChild("Ventana"))
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
@@ -1059,6 +1060,10 @@ end
 	-- El menú principal (se arma antes del teclado)
 	local menu = nil
 	local reportedSteps = 0 -- últimos pasos mandados al servidor
+	-- Las ventanas de compra cada 500 pasos y el boost de pasos (se arman más abajo)
+	local ofertas = nil
+	local boost = nil -- { mult, untilTime }
+	local countThreats = nil -- cuántas entidades hay ahora (de la presión)
 
 	-- ─────────────────────────────────────────────────────────────
 	-- MONEDAS: una por cada entidad que echás con la luz o frenás con el escudo.
@@ -1092,6 +1097,10 @@ end
 
 		function coins.add(n: number)
 			coins.count += n
+			local rem = ReplicatedStorage:FindFirstChild("Remotos")
+			if rem and rem:FindFirstChild("Moneda") then
+				rem.Moneda:FireServer() -- el servidor la guarda
+			end
 			countLabel.Text = tostring(coins.count)
 			workspace:SetAttribute("Monedas", coins.count)
 			playSound(Config.MONEDAS.SOUND, 0.7, 1)
@@ -1103,6 +1112,13 @@ end
 			table.insert(pops, { label = pop, at = now() })
 			-- la caja late
 			box.Size = UDim2.fromOffset(100, 34)
+		end
+
+		-- el saldo que viene del servidor (o que queda después de comprar)
+		function coins.set(n: number)
+			coins.count = n
+			countLabel.Text = tostring(n)
+			workspace:SetAttribute("Monedas", n)
 		end
 
 		function coins.visual(show: boolean)
@@ -3193,8 +3209,17 @@ end
 		end
 
 		-- multiplicador de las esperas entre apariciones (1 = normal, menos = más seguido)
+		countThreats = activeThreats
+
+		-- cuánto más agresivo está el pasillo por la distancia caminada (Config.AGRESIVIDAD)
+		local AG = Config.AGRESIVIDAD
+		local function aggression(): number
+			local walked = math.floor(state.x) - 1
+			return math.clamp((walked - AG.DESDE) / 1000 * AG.POR_MIL, 0, AG.TOPE)
+		end
+
 		function spawnWaitFactor(): number
-			local p = math.min(MAX, pressure.skipped * STEP)
+			local p = math.min(MAX, pressure.skipped * STEP) + aggression()
 			if activeThreats() >= 2 then
 				p *= 0.5 -- ya hay varias: el aumento se frena
 			end
@@ -3207,10 +3232,10 @@ end
 
 		-- zona tranquila, o (con presión) 3 entidades o más a la vez
 		function entitySpawnBlocked(): boolean
-			if calmZone() then
+			if calmZone() or (ofertas and ofertas.blocksSpawns()) then
 				return true
 			end
-			return pressure.skipped > 0 and activeThreats() >= 3
+			return (pressure.skipped > 0 or aggression() > 0) and activeThreats() >= 3
 		end
 
 		-- cuenta los huecos con entidad que quedaron atrás (cada entidad una sola vez)
@@ -7861,6 +7886,246 @@ end
 	end)()
 
 	-- ─────────────────────────────────────────────────────────────
+	-- OFERTAS CADA 500 PASOS (ventana de error para comprar con monedas)
+	--   paso 500 (antes de la puerta): escudo y llave
+	--   desde el paso 1500: escudo (si no lo tenés) y boost de pasos x2…x7 por 1 minuto
+	-- Se cuentan los pasos caminados de verdad (casillas), no los del boost.
+	-- La ventana espera a que no haya ninguna entidad cerca; mientras está
+	-- abierta no se puede caminar ni aparece nada, y después hay unos segundos
+	-- de gracia.
+	-- ─────────────────────────────────────────────────────────────
+	ofertas = (function()
+		local api = {}
+		local OF = Config.OFERTAS
+		local win = Ventana.new(OF.SONIDO)
+		local lastMark = 0 -- el último múltiplo de 500 que ya se ofreció
+		local pending = nil -- un múltiplo de 500 esperando a que esté tranquilo
+		local graceUntil = 0
+		local current = nil -- las opciones de la ventana abierta
+
+		local boostLabel = label(view, "", 16)
+		boostLabel.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		boostLabel.TextColor3 = Color3.fromRGB(255, 214, 90)
+		boostLabel.AnchorPoint = Vector2.new(1, 0)
+		boostLabel.Position = UDim2.new(1, -24, 0, 90)
+		boostLabel.Visible = false
+
+		local function walked(): number
+			return math.max(0, math.floor(state.x) - 1)
+		end
+
+		local function busy(): boolean
+			return gameMode ~= "pasillo"
+				or gameOver ~= nil
+				or transition ~= nil
+				or doorDoom ~= nil
+				or dialogue ~= nil
+				or corrMannequin ~= nil
+				or sign ~= nil
+				or state.hide ~= nil and state.hide ~= false
+				or (countThreats ~= nil and countThreats() > 0)
+		end
+
+		local function options(mark: number)
+			local list = {}
+			local beforeDoor = mark < Config.SHOP_DOOR_STEP and not Corridor.doorPassed
+			local function shield()
+				table.insert(list, { kind = "escudo", price = OF.PRECIO.escudo, name = Config.ITEMS.escudo.name })
+			end
+			local function boostOf(m: number)
+				table.insert(list, { kind = "boost", mult = m, price = OF.BOOST_PRICE[m] })
+			end
+			if beforeDoor then
+				if not has("escudo") then
+					shield()
+				end
+				if not has("llave") then
+					table.insert(list, { kind = "llave", price = OF.PRECIO.llave, name = Config.ITEMS.llave.name })
+				end
+			else
+				local m = math.clamp(math.floor(mark / OF.EVERY) - 1, 2, 7)
+				if not has("escudo") then
+					shield()
+					boostOf(m)
+				else
+					-- ya tenés escudo: dos boosts para elegir
+					boostOf(if m == 7 then 6 else m)
+					boostOf(if m == 7 then 7 else m + 1)
+				end
+			end
+			return list
+		end
+
+		local function optionText(o): string
+			local what = if o.kind == "boost" then L("歩数 x%d・1分", o.mult) else L(o.name)
+			return L("%s（%d 枚）", what, o.price)
+		end
+
+		local function lines(mark: number)
+			return {
+				L("エラー %d", mark),
+				L("廊下があなたの硬貨を検出した。"),
+				"",
+				L("何か買いますか？　所持：%d 枚", coins.count),
+			}
+		end
+
+		local function apply(o)
+			if o.kind == "boost" then
+				-- si ya había uno, queda el más fuerte y el minuto empieza de nuevo
+				local m = if boost then math.max(boost.mult, o.mult) else o.mult
+				boost = { mult = m, untilTime = now() + OF.BOOST_SECONDS }
+				toast = { text = L("歩数 x%d！", m), untilTime = now() + 2.5 }
+			else
+				if not has(o.kind) then
+					table.insert(inventory, o.kind)
+				end
+				toast = { text = L("%sを手に入れた", L(o.name)), untilTime = now() + 2.5 }
+			end
+			playSound(Config.MONEDAS.SOUND, 0.7, 0.8)
+		end
+
+		local function buy(i: number)
+			local o = current and current.options[i]
+			if not o then
+				return
+			end
+			if coins.count < o.price then
+				win.say({ L("エラー %d", current.mark), L("硬貨が足りない。"), "", L("何か買いますか？　所持：%d 枚", coins.count) })
+				return
+			end
+			win.setBusy(true)
+			task.spawn(function()
+				local rem = ReplicatedStorage:FindFirstChild("Remotos")
+				local fn = rem and rem:FindFirstChild("Comprar")
+				local res
+				if fn then
+					local ok, r = pcall(function()
+						return fn:InvokeServer(o.kind, o.mult)
+					end)
+					res = if ok and typeof(r) == "table" then r else { ok = false }
+				else
+					-- sin servidor (no debería pasar): se descuenta acá
+					res = { ok = true, coins = coins.count - o.price }
+				end
+				win.setBusy(false)
+				if typeof(res.coins) == "number" then
+					coins.set(res.coins)
+				end
+				if res.ok then
+					apply(o)
+					win.close()
+				else
+					win.say({
+						L("エラー %d", current and current.mark or 0),
+						L(if res.reason == "pocas" then "硬貨が足りない。" else "購入できなかった。"),
+					})
+				end
+			end)
+		end
+
+		local function openFor(mark: number)
+			local list = options(mark)
+			lastMark = mark
+			pending = nil
+			if #list == 0 then
+				return
+			end
+			current = { mark = mark, options = list }
+			local shown = {}
+			for i, o in list do
+				shown[i] = { text = optionText(o), enabled = coins.count >= o.price }
+			end
+			table.clear(heldLookKeys)
+			win.open({ lines = lines(mark), options = shown, cancel = L("キャンセル") }, buy, function()
+				current = nil
+				graceUntil = now() + OF.GRACE
+			end)
+		end
+
+		function api.update(dt: number)
+			win.update(dt)
+			if boost and now() >= boost.untilTime then
+				boost = nil
+				toast = { text = L("ブースト終了"), untilTime = now() + 2 }
+			end
+			-- Modo de prueba: workspace:SetAttribute("PruebaComprar", 1) -> aprieta ese botón (3 = cancelar)
+			local press = workspace:GetAttribute("PruebaComprar")
+			if typeof(press) == "number" then
+				workspace:SetAttribute("PruebaComprar", nil)
+				win.key(if press == 1 then Enum.KeyCode.One elseif press == 2 then Enum.KeyCode.Two else Enum.KeyCode.Escape)
+			end
+			if win.isOpen() then
+				return
+			end
+			-- Modo de prueba: workspace:SetAttribute("PruebaMonedas", 10) -> tenés 10 monedas (solo Studio)
+			local testCoins = workspace:GetAttribute("PruebaMonedas")
+			if typeof(testCoins) == "number" then
+				workspace:SetAttribute("PruebaMonedas", nil)
+				coins.set(testCoins)
+				local rem = ReplicatedStorage:FindFirstChild("Remotos")
+				if rem and rem:FindFirstChild("Moneda") then
+					rem.Moneda:FireServer(testCoins)
+				end
+			end
+			-- Modo de prueba: workspace:SetAttribute("PruebaOferta", 500) -> abre la de ese paso
+			local test = workspace:GetAttribute("PruebaOferta")
+			if typeof(test) == "number" then
+				workspace:SetAttribute("PruebaOferta", nil)
+				openFor(test)
+				return
+			end
+			local mark = math.floor(walked() / OF.EVERY) * OF.EVERY
+			if mark > lastMark then
+				if mark == Config.SHOP_DOOR_STEP then
+					lastMark = mark -- en el paso 1000 está la puerta: ahí no hay ventana
+				else
+					pending = mark
+				end
+			end
+			if pending and not busy() then
+				openFor(pending)
+			end
+		end
+
+		function api.visual(show: boolean)
+			boostLabel.Visible = show and boost ~= nil
+			if boost then
+				boostLabel.Text = string.format("x%d   %ds", boost.mult, math.max(0, math.ceil(boost.untilTime - now())))
+				-- late en el último cuarto
+				local left = boost.untilTime - now()
+				boostLabel.TextTransparency = if left < 15 and math.floor(now() * 4) % 2 == 0 then 0.5 else 0
+			end
+		end
+
+		function api.isOpen(): boolean
+			return win.isOpen()
+		end
+
+		function api.key(k: Enum.KeyCode): boolean
+			return win.key(k)
+		end
+
+		-- no aparecen entidades con la ventana abierta ni unos segundos después
+		function api.blocksSpawns(): boolean
+			return win.isOpen() or now() < graceUntil
+		end
+
+		function api.reset()
+			lastMark = 0
+			pending = nil
+			boost = nil
+			current = nil
+			graceUntil = 0
+			if win.isOpen() then
+				win.close()
+			end
+		end
+
+		return api
+	end)()
+
+	-- ─────────────────────────────────────────────────────────────
 	-- MOVIMIENTO Y CÁMARA
 	-- ─────────────────────────────────────────────────────────────
 	local function startStep()
@@ -7875,7 +8140,7 @@ end
 			return
 		end
 		state.move = { fromX = state.x, toX = state.x + 1, t = 0, sound = false }
-		state.step += 1
+		state.step += if boost then boost.mult else 1 -- el boost multiplica los pasos
 	end
 
 	local function updateLook(dt: number)
@@ -7982,6 +8247,7 @@ end
 	local function resetGame()
 		gameOver = nil
 		reportedSteps = 0
+		ofertas.reset()
 		shop.reset()
 		shop.resetDoor()
 		events.reset()
@@ -8052,6 +8318,20 @@ end
 		end,
 	})
 
+	-- las monedas guardadas (si el juego está publicado vienen del servidor)
+	task.spawn(function()
+		local rem = ReplicatedStorage:WaitForChild("Remotos", 15)
+		if not rem then
+			return
+		end
+		local ok, r = pcall(function()
+			return rem:WaitForChild("Perfil"):InvokeServer()
+		end)
+		if ok and typeof(r) == "table" and typeof(r.coins) == "number" and r.coins > coins.count then
+			coins.set(r.coins)
+		end
+	end)
+
 	-- ── Teclado ──
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
@@ -8061,6 +8341,10 @@ end
 			return -- el menú se maneja con el mouse
 		end
 		local key = input.KeyCode
+		if ofertas.isOpen() then
+			ofertas.key(key) -- la ventana de compra se queda con el teclado
+			return
+		end
 		if gameOver then
 			if key == Enum.KeyCode.W and canRestart() then
 				resetGame()
@@ -8206,6 +8490,7 @@ end
 			events.update(dt)
 			nuevas.visual()
 			coins.visual(false)
+			ofertas.visual(false)
 			updateGameOver()
 			return
 		end
@@ -8266,6 +8551,7 @@ end
 			mapPanel.Visible = false
 			events.update(dt)
 			coins.visual(true)
+			ofertas.visual(gameMode == "pasillo")
 			return
 		end
 		events.test()
@@ -8320,6 +8606,7 @@ end
 		if not gameOver then
 			updateAsaltador(dt)
 			nuevas.update(dt)
+			ofertas.update(dt)
 			updateNichePressure()
 		end
 		if gameOver then
@@ -8347,6 +8634,7 @@ end
 		updateMinimap()
 		events.update(dt)
 		coins.visual(true)
+		ofertas.visual(gameMode == "pasillo")
 		updateGameOver()
 	end)
 end)()

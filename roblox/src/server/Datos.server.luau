@@ -32,6 +32,12 @@ stepsEv.Parent = remotes
 local langEv = Instance.new("RemoteEvent")
 langEv.Name = "Idioma"
 langEv.Parent = remotes
+local coinEv = Instance.new("RemoteEvent")
+coinEv.Name = "Moneda"
+coinEv.Parent = remotes
+local buyFn = Instance.new("RemoteFunction")
+buyFn.Name = "Comprar"
+buyFn.Parent = remotes
 local thanksEv = Instance.new("RemoteEvent")
 thanksEv.Name = "Gracias"
 thanksEv.Parent = remotes
@@ -74,7 +80,7 @@ local function key(userId: number): string
 end
 
 local function newProfile()
-	return { best = 0, week = 0, weekId = weekIndex(), donated = 0, lang = nil, receipts = {} }
+	return { best = 0, week = 0, weekId = weekIndex(), donated = 0, lang = nil, receipts = {}, coins = 0 }
 end
 
 local function loadProfile(player: Player)
@@ -89,6 +95,7 @@ local function loadProfile(player: Player)
 			p.weekId = tonumber(data.weekId) or weekIndex()
 			p.donated = tonumber(data.donated) or 0
 			p.lang = data.lang
+			p.coins = math.max(0, math.floor(tonumber(data.coins) or 0))
 			p.receipts = typeof(data.receipts) == "table" and data.receipts or {}
 		end
 	end
@@ -151,15 +158,41 @@ local function saveSteps(player: Player, steps: number)
 end
 
 Players.PlayerAdded:Connect(function(player)
-	runs[player] = { start = os.clock(), steps = 0 }
+	runs[player] = { start = os.clock(), steps = 0, bonus = 0 }
 	loadProfile(player)
 end)
 for _, player in Players:GetPlayers() do
-	runs[player] = { start = os.clock(), steps = 0 }
+	runs[player] = { start = os.clock(), steps = 0, bonus = 0 }
 	task.spawn(loadProfile, player)
 end
 
+-- Monedas: se guardan cada 30 s si cambiaron, y al salir
+local function saveCoins(player: Player)
+	local p = profiles[player]
+	if not p or not p.coinsDirty or not stores then
+		return
+	end
+	p.coinsDirty = false
+	local uid, value = player.UserId, p.coins
+	pcall(function()
+		stores.players:UpdateAsync(key(uid), function(old)
+			old = typeof(old) == "table" and old or {}
+			old.coins = value
+			return old
+		end)
+	end)
+end
+task.spawn(function()
+	while true do
+		task.wait(30)
+		for player in profiles do
+			task.spawn(saveCoins, player)
+		end
+	end
+end)
+
 Players.PlayerRemoving:Connect(function(player)
+	saveCoins(player)
 	local run = runs[player]
 	if run and run.steps > 0 then
 		saveSteps(player, run.steps)
@@ -169,6 +202,9 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 game:BindToClose(function()
+	for player in profiles do
+		saveCoins(player)
+	end
 	for player, run in runs do
 		if run.steps > 0 then
 			saveSteps(player, run.steps)
@@ -189,7 +225,7 @@ stepsEv.OnServerEvent:Connect(function(player, steps, finished)
 	if steps < 0 then
 		return
 	end
-	local limit = (os.clock() - run.start) * MAX_RATE + 10
+	local limit = (os.clock() - run.start) * MAX_RATE + 10 + run.bonus -- (+ lo que dan los boosts comprados)
 	if steps > limit then
 		warn(string.format("[Datos] %s mandó %d pasos (máximo posible %d): no se guardan", player.Name, steps, limit))
 		steps = 0
@@ -199,7 +235,7 @@ stepsEv.OnServerEvent:Connect(function(player, steps, finished)
 		if run.steps > 0 then
 			task.spawn(saveSteps, player, run.steps)
 		end
-		runs[player] = { start = os.clock(), steps = 0 } -- empieza otra partida
+		runs[player] = { start = os.clock(), steps = 0, bonus = 0 } -- empieza otra partida
 	end
 end)
 
@@ -242,7 +278,61 @@ profileFn.OnServerInvoke = function(player)
 		best = p.best,
 		week = if p.weekId == weekIndex() then p.week else 0,
 		donated = p.donated,
+		coins = p.coins,
 	}
+end
+
+-- ── Monedas que gana el cliente (una por entidad echada o frenada) ──
+-- Como mucho una cada 1,5 s: las entidades no aparecen más seguido que eso.
+local lastCoin = {}
+coinEv.OnServerEvent:Connect(function(player, testAmount)
+	local p = profiles[player]
+	if not p then
+		return
+	end
+	-- solo en Studio: PruebaMonedas fija el saldo para probar las compras
+	if typeof(testAmount) == "number" then
+		if game:GetService("RunService"):IsStudio() then
+			p.coins = math.max(0, math.floor(testAmount))
+		end
+		return
+	end
+	local t = os.clock()
+	if lastCoin[player] and t - lastCoin[player] < 1.5 then
+		return
+	end
+	lastCoin[player] = t
+	p.coins += 1
+	p.coinsDirty = true
+end)
+
+-- ── Compras con monedas (las ventanas de error cada 500 pasos) ──
+local OF = Config.OFERTAS
+buyFn.OnServerInvoke = function(player, kind, mult)
+	local p = profiles[player]
+	if not p then
+		return { ok = false }
+	end
+	local price = nil
+	if kind == "escudo" or kind == "llave" then
+		price = OF.PRECIO[kind]
+	elseif kind == "boost" and typeof(mult) == "number" then
+		price = OF.BOOST_PRICE[mult]
+	end
+	if not price then
+		return { ok = false, coins = p.coins }
+	end
+	if p.coins < price then
+		return { ok = false, reason = "pocas", coins = p.coins }
+	end
+	p.coins -= price
+	p.coinsDirty = true
+	local run = runs[player]
+	if kind == "boost" and run then
+		-- el boost deja dar más pasos por segundo durante ese minuto
+		run.bonus += OF.BOOST_SECONDS * MAX_RATE * (mult - 1)
+	end
+	return { ok = true, coins = p.coins }
 end
 
 -- ── Rankings (top 100; se piden a Roblox como mucho una vez por minuto) ──

@@ -213,6 +213,26 @@ local S = {
 	["Mで見る：存在を赤く示す"] = { "M to view: shows presences in red", "M para ver: marca presencias en rojo", "M para ver: mostra presenças em vermelho" },
 	["関係者以外立入禁止の扉"] = { "The staff-only door", "La puerta solo para personal", "A porta só para funcionários" },
 
+	-- ── Ventanas de compra (cada 500 pasos) ──
+	["エラー %d"] = { "Error %d", "Error %d", "Erro %d" },
+	["廊下があなたの硬貨を検出した。"] = {
+		"The corridor detected coins in your pocket.",
+		"El pasillo detectó monedas en tu bolsillo.",
+		"O corredor detectou moedas no seu bolso.",
+	},
+	["何か買いますか？　所持：%d 枚"] = {
+		"Buy something? You have %d coins.",
+		"¿Querés comprar algo? Tenés %d monedas.",
+		"Quer comprar algo? Você tem %d moedas.",
+	},
+	["%s（%d 枚）"] = { "%s (%d coins)", "%s (%d monedas)", "%s (%d moedas)" },
+	["歩数 x%d・1分"] = { "Steps x%d · 1 min", "Pasos x%d · 1 min", "Passos x%d · 1 min" },
+	["キャンセル"] = { "Cancel", "Cancelar", "Cancelar" },
+	["硬貨が足りない。"] = { "Not enough coins.", "No te alcanzan las monedas.", "Moedas insuficientes." },
+	["購入できなかった。"] = { "Couldn't buy it.", "No se pudo comprar.", "Não foi possível comprar." },
+	["歩数 x%d！"] = { "Steps x%d!", "¡Pasos x%d!", "Passos x%d!" },
+	["ブースト終了"] = { "Boost over", "Se terminó el boost", "O boost acabou" },
+
 	-- ── Menú ──
 	["プレイ"] = { "play", "jugar", "jogar" },
 	["オプション"] = { "options", "opciones", "opções" },

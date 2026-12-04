@@ -264,3 +264,9 @@ Todos de Pro Sound Effects (librería con licencia de Roblox, gratis):
 | Pasar por una opción | 9120300134 | Typewriter Key 2 |
 | Click | 9120300066 | Typewriter Key 1 |
 | Jugar | 9120300236 | Typewriter Key 3 |
+
+## Ventana de compra
+
+| Uso | ID | Nombre |
+|---|---|---|
+| Zumbido al aparecer | 9113085764 | Alarm Buzzer 5 (Pro Sound Effects) |
