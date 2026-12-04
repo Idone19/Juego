@@ -131,9 +131,9 @@ Config.BOB = {
 		Parpadeo = "rbxassetid://71452345640591",
 		Latido = "rbxassetid://96884172353656",
 		Desaparecer = "rbxassetid://121025073992605",
-		-- "Eyes Scream Horror Hit" de APM Music (librería con licencia de Roblox, gratis).
-		-- Antes: el susto sintetizado de la web (78904103469262)
-		Susto = "rbxassetid://9041752524",
+		-- "Jumpscare sound" (Tienda de creadores, gratis): golpe a 0,2 s, muy fuerte 2 s.
+		-- Antes: "Eyes Scream Horror Hit" de APM (9041752524)
+		Susto = "rbxassetid://139162107746216",
 		Retumbo = "rbxassetid://104786745056123", -- bucle: 47 + 49,5 Hz a 0,45
 		Chillido = "rbxassetid://134836797904802", -- bucle: 1700 Hz a 0,5 con temblor
 		Respiracion = "rbxassetid://92321976412239", -- bucle: grabado x1,279
@@ -177,10 +177,10 @@ Config.ENTITY_TYPES = {
 				negative = "rbxassetid://108406662941819",
 			},
 		},
-		-- "scream_06" (Tienda de creadores, gratis): golpe a los 0,1 s, fuerte hasta ~1,2 s.
-		-- Antes: sonidos/sustos/muneca.mp3 (83971613184772)
-		scareSound = "rbxassetid://82821085221067",
-		scareVolume = 1.3,
+		-- "Evil Scary Jumpscare" (Tienda de creadores, gratis): golpe a 0,1 s, muy fuerte 2 s.
+		-- Antes: "scream_06" (82821085221067)
+		scareSound = "rbxassetid://126438019515433",
+		scareVolume = 1.0,
 		scareDuration = 2.2,
 		sounds = {
 			Nota = "rbxassetid://97346573740127", -- caja de música: La 440 Hz
@@ -208,12 +208,12 @@ Config.ENTITY_TYPES = {
 				scare = "rbxassetid://123860269921246", -- Entidad2.png tal cual
 			},
 		},
-		-- "demonic-woman-scream" (Tienda de creadores, gratis): crece y llega al máximo
-		-- a los ~1,7 s. Antes: sonidos/sustos/boba.mp3 (113969812029081)
-		scareSound = "rbxassetid://77407468520162",
-		scareVolume = 1.3,
+		-- "Loud Jumpscare Sound" (Tienda de creadores, gratis): golpe a 0,3 s y fuerte
+		-- durante 4 s. Antes: "demonic-woman-scream" (77407468520162)
+		scareSound = "rbxassetid://87688676927121",
+		scareVolume = 1.0,
 		scareDuration = 3.0,
-		scareHit = 1.0, -- cuándo el ojo tapa la pantalla (la parte fuerte del grito)
+		scareHit = 0.3, -- cuándo el ojo tapa la pantalla (el golpe del grito)
 		scareEye = { 0.53, 0.37 }, -- dónde está el ojo en la imagen
 		sounds = {
 			Respiracion = "rbxassetid://121299236491337", -- bucle: grabado x1,961
@@ -263,10 +263,10 @@ Config.CORREDOR = {
 	IMAGE = "rbxassetid://105041035325595",
 	NEGATIVE = "rbxassetid://104090278986005",
 	-- El grito de la web (sonidos/sustos/corredor.mp3) fue marcado por Roblox
-	-- como infracción: no se usa. Va un grito gratis de la Tienda de creadores
-	-- ("blood-curdling horror scream"), fuerte desde los 0,1 s hasta 1,7 s.
-	-- Antes: el grito sintetizado de la web (96809953640085, golpe a 0,36 s)
-	SCARE_SOUND = "rbxassetid://132560717714270",
+	-- como infracción: no se usa. Va un jumpscare gratis de la Tienda de creadores
+	-- ("Backrooms Monster Lifeform Jumpscare"): golpe a 0,1 s, muy fuerte casi 5 s.
+	-- Antes: "blood-curdling horror scream" (132560717714270)
+	SCARE_SOUND = "rbxassetid://130990524400761",
 	SCARE_VOLUME = 1.0,
 	SCARE_HIT = 0.12,
 	SCARE_DURATION = 4.6,
@@ -342,8 +342,9 @@ Config.ALUCINACION = {
 	ASPECT = 208 / 288,
 	SOUNDS = {
 		Presagio = "rbxassetid://134325162323130", -- zumbido + susurros
-		-- "Rising Fear Hit 1" de APM Music (gratis). Antes: el sintetizado (127089098938971)
-		Ataque = "rbxassetid://1841353894",
+		-- "Jumpscare" (Tienda de creadores, gratis): golpe a 0,1 s, muy fuerte el primer segundo.
+		-- Antes: "Rising Fear Hit 1" de APM (1841353894)
+		Ataque = "rbxassetid://131082829387722",
 	},
 }
 
@@ -365,8 +366,9 @@ Config.ASALTADOR = {
 	SOUNDS = {
 		Pop = "rbxassetid://117878615867519",
 		Espera = "rbxassetid://139316292556756", -- tono que sube + risa ronca (8 s)
-		-- "horror female scream wet" (Tienda de creadores, gratis). Antes: 91690455765136
-		Grito = "rbxassetid://93232280469148",
+		-- "jumpscare sound (LOUD)" (Tienda de creadores, gratis): golpe a 0,1 s, fuerte 2 s.
+		-- Antes: "horror female scream wet" (93232280469148)
+		Grito = "rbxassetid://126467167320450",
 	},
 	SCARE_DURATION = 2.2,
 }

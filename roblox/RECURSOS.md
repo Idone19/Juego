@@ -213,11 +213,14 @@ Todas las entidades que matan usan un grito gratis ya publicado en Roblox
 (preferentemente de APMOfficial, la librería con licencia que Roblox da para cualquier juego).
 Las grabaciones viejas (muneca.mp3 / boba.mp3 y los gritos sintetizados) ya no se usan.
 
-| Entidad | Audio | ID |
+| Entidad | Audio (jumpscare) | ID |
 |---|---|---|
-| Bob | "Eyes Scream Horror Hit" (APMOfficial) | 9041752524 |
-| Corredor | "blood-curdling-horror-scream-jam-fx" | 132560717714270 |
-| Asaltador | "horror-female-scream-wet" | 93232280469148 |
-| Alucinación (ataque) | "Rising Fear Hit 1" (APMOfficial) | 1841353894 |
-| Muñeca | "scream_06" | 82821085221067 |
-| Boba | "demonic-woman-scream" (el ojo tapa la pantalla a 1,0 s) | 77407468520162 |
+| Bob | "Jumpscare sound" | 139162107746216 |
+| Muñeca | "Evil Scary Jumpscare" | 126438019515433 |
+| Boba | "Loud Jumpscare Sound" (el ojo tapa la pantalla a 0,3 s) | 87688676927121 |
+| Corredor (y el final sin llave) | "Backrooms Monster Lifeform Jumpscare" | 130990524400761 |
+| Asaltador | "jumpscare sound (LOUD)" | 126467167320450 |
+| Alucinación (ataque) | "Jumpscare" | 131082829387722 |
+
+Se eligieron midiendo cada candidato en Studio (cuándo pega, cuánta fuerza y cuánto dura) y
+descartando los sacados de otros juegos (Doors, FNAF, Granny, Baldi...), que Roblox puede borrar.
