@@ -177,8 +177,10 @@ Config.ENTITY_TYPES = {
 				negative = "rbxassetid://108406662941819",
 			},
 		},
-		scareSound = "rbxassetid://83971613184772", -- sonidos/sustos/muneca.mp3
-		scareVolume = 1.0,
+		-- "scream_06" (Tienda de creadores, gratis): golpe a los 0,1 s, fuerte hasta ~1,2 s.
+		-- Antes: sonidos/sustos/muneca.mp3 (83971613184772)
+		scareSound = "rbxassetid://82821085221067",
+		scareVolume = 1.3,
 		scareDuration = 2.2,
 		sounds = {
 			Nota = "rbxassetid://97346573740127", -- caja de música: La 440 Hz
@@ -206,9 +208,12 @@ Config.ENTITY_TYPES = {
 				scare = "rbxassetid://123860269921246", -- Entidad2.png tal cual
 			},
 		},
-		scareSound = "rbxassetid://113969812029081", -- sonidos/sustos/boba.mp3
-		scareVolume = 1.0,
-		scareDuration = 2.3,
+		-- "demonic-woman-scream" (Tienda de creadores, gratis): crece y llega al máximo
+		-- a los ~1,7 s. Antes: sonidos/sustos/boba.mp3 (113969812029081)
+		scareSound = "rbxassetid://77407468520162",
+		scareVolume = 1.3,
+		scareDuration = 3.0,
+		scareHit = 1.0, -- cuándo el ojo tapa la pantalla (la parte fuerte del grito)
 		scareEye = { 0.53, 0.37 }, -- dónde está el ojo en la imagen
 		sounds = {
 			Respiracion = "rbxassetid://121299236491337", -- bucle: grabado x1,961

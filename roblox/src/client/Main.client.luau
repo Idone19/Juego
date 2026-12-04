@@ -4284,7 +4284,7 @@ end
 				scareImg.ImageRectSize = Vector2.zero
 				scareImg.ImageRectOffset = Vector2.zero
 				scareImg.ImageColor3 = Color3.new(1, 1, 1)
-				local hitAt = 0.8 -- coincide con el golpe de sonidos/sustos/boba.mp3
+				local hitAt = def.scareHit or 0.8 -- coincide con la parte fuerte del grito
 				if t < hitAt then
 					showStatic(0, 0)
 					local h = viewH * (0.25 + t * 0.25)

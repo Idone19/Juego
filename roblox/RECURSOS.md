@@ -209,9 +209,9 @@ que en la web son grabaciones); la voz 危ない/危険 se muestra como texto.
 
 ## Gritos de susto de la Tienda de creadores (gratis, no subidos por nosotros)
 
-La Muñeca y Boba conservan sus grabaciones (muneca.mp3 / boba.mp3). Los sustos que
-eran sintetizados por código se cambiaron por audio gratis ya publicado en Roblox
+Todas las entidades que matan usan un grito gratis ya publicado en Roblox
 (preferentemente de APMOfficial, la librería con licencia que Roblox da para cualquier juego).
+Las grabaciones viejas (muneca.mp3 / boba.mp3 y los gritos sintetizados) ya no se usan.
 
 | Entidad | Audio | ID |
 |---|---|---|
@@ -219,3 +219,5 @@ eran sintetizados por código se cambiaron por audio gratis ya publicado en Robl
 | Corredor | "blood-curdling-horror-scream-jam-fx" | 132560717714270 |
 | Asaltador | "horror-female-scream-wet" | 93232280469148 |
 | Alucinación (ataque) | "Rising Fear Hit 1" (APMOfficial) | 1841353894 |
+| Muñeca | "scream_06" | 82821085221067 |
+| Boba | "demonic-woman-scream" (el ojo tapa la pantalla a 1,0 s) | 77407468520162 |
