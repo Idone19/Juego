@@ -135,6 +135,7 @@ subidas por mes según la cuenta.
 - Lo demás se toca directamente: los avisos ("abrir la puerta", "esconderse"), los objetos del
   inventario, la pestaña TAB, el diálogo y sus respuestas, "saltear", y en la pantalla de muerte
   cada mitad del texto (otra vez / menú). Los botones llaman a las mismas funciones que el teclado.
+- Al lado del último objeto hay una pestañita ◄ que esconde los objetos (como TAB); queda una ► para volver a mostrarlos.
 - Se apaga el joystick de Roblox (`GuiService.TouchControlsEnabled = false`).
 - Prueba en Studio: `workspace:SetAttribute("PruebaCelular", true)` (false o nil para volver).
 - Vertical: `StarterGui.ScreenOrientation = Sensor` (en `default.project.json`) deja girar el celular.

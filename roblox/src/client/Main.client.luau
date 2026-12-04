@@ -829,11 +829,28 @@ do
 	stroke.Color = Color3.fromRGB(120, 10, 10)
 	stroke.Transparency = 0.4
 	stroke.Parent = tabTab
-	local l = label(tabTab, "TAB\n▸", 11)
+	local l = label(tabTab, "TAB\n►", 11)
+	l.Name = "Texto"
 	l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
 	l.AutomaticSize = Enum.AutomaticSize.None
 	l.Size = UDim2.fromScale(1, 1)
 	tapKey(tabTab, function()
+		return Enum.KeyCode.Tab
+	end)
+end
+-- en el celu no hay TAB: una pestañita "◄" al lado de los objetos los esconde
+local hideTab = frame(view, Color3.fromRGB(8, 2, 2), 0.25)
+hideTab.Size = UDim2.fromOffset(34, 46)
+do
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(120, 10, 10)
+	stroke.Transparency = 0.4
+	stroke.Parent = hideTab
+	local l = label(hideTab, "◄", 24)
+	l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+	l.AutomaticSize = Enum.AutomaticSize.None
+	l.Size = UDim2.fromScale(1, 1)
+	tapKey(hideTab, function()
 		return Enum.KeyCode.Tab
 	end)
 end
@@ -852,6 +869,11 @@ local function updateInventory(dt: number)
 	local tabShow = 1 - inventoryUi.progress
 	tabTab.Visible = count > 0 and tabShow > 0.01
 	tabTab.Position = UDim2.new(0, -40 + 40 * easeInCubic(tabShow), 1, -70)
+	local touch = Tactil.on()
+	tabTab.Texto.Text = if touch then "►" else "TAB\n►"
+	tabTab.Texto.TextSize = if touch then 24 else 11
+	hideTab.Visible = touch and count > 0 and inventoryUi.visible and inventoryUi.progress > 0.99
+	hideTab.Position = UDim2.new(0, 24 + 150 + 6, 1, -70)
 	for i, itemType in inventory do
 		local s = getSlot(i)
 		local loc = math.clamp(inventoryUi.progress * span - (i - 1) * stagger, 0, 1)
