@@ -131,7 +131,9 @@ Config.BOB = {
 		Parpadeo = "rbxassetid://71452345640591",
 		Latido = "rbxassetid://96884172353656",
 		Desaparecer = "rbxassetid://121025073992605",
-		Susto = "rbxassetid://78904103469262",
+		-- "Eyes Scream Horror Hit" de APM Music (librería con licencia de Roblox, gratis).
+		-- Antes: el susto sintetizado de la web (78904103469262)
+		Susto = "rbxassetid://9041752524",
 		Retumbo = "rbxassetid://104786745056123", -- bucle: 47 + 49,5 Hz a 0,45
 		Chillido = "rbxassetid://134836797904802", -- bucle: 1700 Hz a 0,5 con temblor
 		Respiracion = "rbxassetid://92321976412239", -- bucle: grabado x1,279
@@ -256,12 +258,12 @@ Config.CORREDOR = {
 	IMAGE = "rbxassetid://105041035325595",
 	NEGATIVE = "rbxassetid://104090278986005",
 	-- El grito de la web (sonidos/sustos/corredor.mp3) fue marcado por Roblox
-	-- como infracción: no se usa. En su lugar va el grito que la web genera por
-	-- código cuando no tiene el archivo (jadeo, golpe, huesos y alarido), que
-	-- tiene su golpe a los 0,36 s.
-	SCARE_SOUND = "rbxassetid://96809953640085",
+	-- como infracción: no se usa. Va un grito gratis de la Tienda de creadores
+	-- ("blood-curdling horror scream"), fuerte desde los 0,1 s hasta 1,7 s.
+	-- Antes: el grito sintetizado de la web (96809953640085, golpe a 0,36 s)
+	SCARE_SOUND = "rbxassetid://132560717714270",
 	SCARE_VOLUME = 1.0,
-	SCARE_HIT = 0.36,
+	SCARE_HIT = 0.12,
 	SCARE_DURATION = 4.6,
 	SOUNDS = {
 		Pasos = { -- sonidos/corredor/footstep00..09.ogg
@@ -335,7 +337,8 @@ Config.ALUCINACION = {
 	ASPECT = 208 / 288,
 	SOUNDS = {
 		Presagio = "rbxassetid://134325162323130", -- zumbido + susurros
-		Ataque = "rbxassetid://127089098938971", -- grito ahogado + golpe + estática
+		-- "Rising Fear Hit 1" de APM Music (gratis). Antes: el sintetizado (127089098938971)
+		Ataque = "rbxassetid://1841353894",
 	},
 }
 
@@ -357,7 +360,8 @@ Config.ASALTADOR = {
 	SOUNDS = {
 		Pop = "rbxassetid://117878615867519",
 		Espera = "rbxassetid://139316292556756", -- tono que sube + risa ronca (8 s)
-		Grito = "rbxassetid://91690455765136",
+		-- "horror female scream wet" (Tienda de creadores, gratis). Antes: 91690455765136
+		Grito = "rbxassetid://93232280469148",
 	},
 	SCARE_DURATION = 2.2,
 }

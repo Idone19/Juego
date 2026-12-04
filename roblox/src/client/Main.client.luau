@@ -116,7 +116,7 @@ end
 
 -- Los gritos de los sustos se cargan al empezar, así suenan en el momento justo
 task.spawn(function()
-	local ids = { Config.BOB.SOUNDS.Susto, Config.CORREDOR.SCARE_SOUND }
+	local ids = { Config.BOB.SOUNDS.Susto, Config.CORREDOR.SCARE_SOUND, Config.ASALTADOR.SOUNDS.Grito, Config.ALUCINACION.SOUNDS.Ataque }
 	-- la puerta y la tienda: así no se ven en blanco al entrar
 	local images = { Config.PUERTA.CARA, Config.PUERTA.HOJA, Config.PUERTA.CERRADA }
 	for _, id in Config.TIENDA.TEXTURES do

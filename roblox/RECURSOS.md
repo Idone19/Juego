@@ -206,3 +206,16 @@ que en la web son grabaciones); la voz 危ない/危険 se muestra como texto.
 | tension_golpe1..2 | 106946202663463, 127996402585267 |
 | bateria_aviso / lista / vacia | 111016794580548, 72878229316533, 126245375930233 |
 | amb_cueva / viento / silbido / fondo | 71485031514866, 101375413294785, 92899747570977, 101395301904397 |
+
+## Gritos de susto de la Tienda de creadores (gratis, no subidos por nosotros)
+
+La Muñeca y Boba conservan sus grabaciones (muneca.mp3 / boba.mp3). Los sustos que
+eran sintetizados por código se cambiaron por audio gratis ya publicado en Roblox
+(preferentemente de APMOfficial, la librería con licencia que Roblox da para cualquier juego).
+
+| Entidad | Audio | ID |
+|---|---|---|
+| Bob | "Eyes Scream Horror Hit" (APMOfficial) | 9041752524 |
+| Corredor | "blood-curdling-horror-scream-jam-fx" | 132560717714270 |
+| Asaltador | "horror-female-scream-wet" | 93232280469148 |
+| Alucinación (ataque) | "Rising Fear Hit 1" (APMOfficial) | 1841353894 |
