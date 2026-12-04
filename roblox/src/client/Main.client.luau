@@ -1019,6 +1019,9 @@ end
 	local gameMode = "pasillo"
 	local transition = nil -- { kind = "entrar" | "salir", phase, t }
 	local doorDoom = nil -- { t, phase, heard }
+	-- Presión de los huecos salteados (se arma después de las entidades)
+	local spawnWaitFactor, spawnChanceFactor, entitySpawnBlocked, updateNichePressure
+	local pressure = { skipped = 0, seen = setmetatable({}, { __mode = "k" }) }
 
 	-- ─────────────────────────────────────────────────────────────
 	-- BOB (el ojo; STALKER de la web)
@@ -1242,7 +1245,7 @@ end
 		local function removeBob()
 			stopBobAudio()
 			bob = nil
-			nextBobAt = now() + randomBetween(BOB.COOLDOWN) * (1 - getTension() * 0.4)
+			nextBobAt = now() + randomBetween(BOB.COOLDOWN) * (1 - getTension() * 0.4) * spawnWaitFactor()
 		end
 
 
@@ -1256,7 +1259,7 @@ end
 			end
 			local t = now()
 			if not bob then
-				if state.step >= BOB.MIN_STEPS and t >= nextBobAt and not calmZone() then
+				if state.step >= BOB.MIN_STEPS and t >= nextBobAt and not entitySpawnBlocked() then
 					if not spawnBob() then
 						nextBobAt = t + 2
 					end
@@ -1639,7 +1642,7 @@ end
 		local function removeEntity()
 			stopEntityAudio()
 			entity = nil
-			nextEntityAt = now() + randomBetween(ENT.COOLDOWN) * (1 - getTension() * 0.5)
+			nextEntityAt = now() + randomBetween(ENT.COOLDOWN) * (1 - getTension() * 0.5) * spawnWaitFactor()
 		end
 
 		function updateEntities(dt: number)
@@ -1666,7 +1669,7 @@ end
 			end
 			local t = now()
 			if not entity then
-				if state.step >= ENT.MIN_STEPS and t >= nextEntityAt and not state.move and not calmZone() then
+				if state.step >= ENT.MIN_STEPS and t >= nextEntityAt and not state.move and not entitySpawnBlocked() then
 					if not spawnEntity() then
 						nextEntityAt = t + 1.5 -- no había hueco libre: probar en un rato
 					end
@@ -1979,7 +1982,7 @@ end
 			end
 			local t = now()
 			if not watcher then
-				if state.step >= OBS.MIN_STEPS and t >= nextWatcherAt and not state.move and not calmZone() then
+				if state.step >= OBS.MIN_STEPS and t >= nextWatcherAt and not state.move and not entitySpawnBlocked() then
 					if not spawnWatcher() then
 						nextWatcherAt = t + 2
 					end
@@ -2022,7 +2025,7 @@ end
 				if p >= 1 then
 					stopWatcherAudio()
 					watcher = nil
-					nextWatcherAt = t + randomBetween(OBS.COOLDOWN) * (1 - getTension() * 0.4)
+					nextWatcherAt = t + randomBetween(OBS.COOLDOWN) * (1 - getTension() * 0.4) * spawnWaitFactor()
 					return
 				end
 			end
@@ -2342,7 +2345,7 @@ end
 		local function endRunner()
 			stopRunnerAudio()
 			runner = nil
-			nextRunnerAt = now() + randomBetween(RUN.COOLDOWN)
+			nextRunnerAt = now() + randomBetween(RUN.COOLDOWN) * spawnWaitFactor()
 		end
 
 		function updateRunner(dt: number)
@@ -2362,7 +2365,7 @@ end
 			end
 			local t = now()
 			if not runner then
-				if state.step >= RUN.MIN_STEPS and t >= nextRunnerAt and not state.move and not calmZone() then
+				if state.step >= RUN.MIN_STEPS and t >= nextRunnerAt and not state.move and not entitySpawnBlocked() then
 					if not spawnRunner() then
 						nextRunnerAt = t + 3
 					end
@@ -2535,7 +2538,7 @@ end
 			end
 			local t = now()
 			if not kid then
-				if state.step < NINO.MIN_STEPS or t < nextKidAt or calmZone() then
+				if state.step < NINO.MIN_STEPS or t < nextKidAt or entitySpawnBlocked() then
 					return
 				end
 				local cx = findKidCrossing()
@@ -2543,7 +2546,7 @@ end
 					return
 				end
 				kidRolledColumns[cx] = true
-				if math.random() >= NINO.CHANCE then
+				if math.random() >= math.min(0.6, NINO.CHANCE * spawnChanceFactor()) then
 					return
 				end
 				for _, it in items do
@@ -2593,7 +2596,7 @@ end
 				if (k.dir > 0 and k.y >= target) or (k.dir < 0 and k.y <= target) then
 					stopKidAudio()
 					kid = nil
-					nextKidAt = t + randomBetween(NINO.COOLDOWN)
+					nextKidAt = t + randomBetween(NINO.COOLDOWN) * spawnWaitFactor()
 					return
 				end
 			end
@@ -2737,10 +2740,10 @@ end
 			end
 			local t = now()
 			if not hallu then
-				if state.step < ALU.MIN_STEPS or t < nextHalluAt or calmZone() or runner then
+				if state.step < ALU.MIN_STEPS or t < nextHalluAt or entitySpawnBlocked() or runner then
 					return
 				end
-				nextHalluAt = t + randomBetween(ALU.COOLDOWN)
+				nextHalluAt = t + randomBetween(ALU.COOLDOWN) * spawnWaitFactor()
 				spawnHallucination()
 				return
 			end
@@ -2948,14 +2951,14 @@ end
 			end
 			local t = now()
 			if not asalt then
-				if state.step < ASA.MIN_STEPS or t < nextAsaltAt or calmZone() then
+				if state.step < ASA.MIN_STEPS or t < nextAsaltAt or entitySpawnBlocked() then
 					return
 				end
 				if not spawnAsaltador() then
 					nextAsaltAt = t + 1.5 -- no había hueco: probar en un rato
 					return
 				end
-				nextAsaltAt = t + randomBetween(ASA.COOLDOWN)
+				nextAsaltAt = t + randomBetween(ASA.COOLDOWN) * spawnWaitFactor()
 				return
 			end
 			local a = asalt
@@ -3057,6 +3060,64 @@ end
 		end
 	end -- Asaltador
 
+
+	-- ─────────────────────────────────────────────────────────────
+	-- PRESIÓN DE LOS HUECOS SALTEADOS
+	-- Cada hueco con una entidad que dejás atrás (la Muñeca, Boba, el Observador,
+	-- el Niño, el Asaltador) sube de a poco la frecuencia de TODAS las entidades
+	-- (menos el maniquí, que sigue igual). Para que siga siendo pasable: con varias
+	-- a la vez el aumento se frena, y con 3 o más no aparece ninguna nueva.
+	-- ─────────────────────────────────────────────────────────────
+	do
+		local STEP = 0.07 -- cuánto sube por cada hueco salteado
+		local MAX = 1.2 -- tope: las esperas llegan a ser ~2,2 veces más cortas
+
+		local function activeThreats(): number
+			local n = 0
+			for _, e in { entity, watcher, bob, runner, kid, asalt, hallu } do
+				if e then
+					n += 1
+				end
+			end
+			return n
+		end
+
+		-- multiplicador de las esperas entre apariciones (1 = normal, menos = más seguido)
+		function spawnWaitFactor(): number
+			local p = math.min(MAX, pressure.skipped * STEP)
+			if activeThreats() >= 2 then
+				p *= 0.5 -- ya hay varias: el aumento se frena
+			end
+			return 1 / (1 + p)
+		end
+
+		function spawnChanceFactor(): number
+			return 1 / spawnWaitFactor()
+		end
+
+		-- zona tranquila, o (con presión) 3 entidades o más a la vez
+		function entitySpawnBlocked(): boolean
+			if calmZone() then
+				return true
+			end
+			return pressure.skipped > 0 and activeThreats() >= 3
+		end
+
+		-- cuenta los huecos con entidad que quedaron atrás (cada entidad una sola vez)
+		function updateNichePressure()
+			if gameMode ~= "pasillo" then
+				return -- (se llama solo mientras no hay pantalla de muerte)
+			end
+			local px = math.floor(state.x)
+			for _, e in { entity, watcher, kid, asalt } do
+				if e and type(e.cellX) == "number" and not pressure.seen[e] and px > e.cellX then
+					pressure.seen[e] = true
+					pressure.skipped += 1
+				end
+			end
+			workspace:SetAttribute("PresionHuecos", pressure.skipped) -- para ver en Studio cuántos van
+		end
+	end -- presión
 
 	-- ─────────────────────────────────────────────────────────────
 	-- EL MANIQUÍ EN EL PASILLO (desde el paso 1500)
@@ -7095,6 +7156,7 @@ end
 		shop.reset()
 		shop.resetDoor()
 		events.reset()
+		pressure.skipped = 0
 		Corridor.doorPassed = false
 		for cx, model in columns do
 			model:Destroy()
@@ -7362,6 +7424,7 @@ end
 		end
 		if not gameOver then
 			updateAsaltador(dt)
+			updateNichePressure()
 		end
 		if gameOver then
 			return -- te atrapó este mismo cuadro

@@ -43,6 +43,8 @@ El código está en Luau dentro de `src/` y se pasa a Roblox Studio con
   paso 1000 (con `PruebaIr` 1000 quedás a un paso de ella). Sin llave, quedarte
   4 s frente a la puerta (o apretar E) dispara el final con el Corredor.
 - `workspace:SetAttribute("PruebaCalma", true)` → no aparecen entidades (para probar tranquilo).
+- `workspace:GetAttribute("PresionHuecos")` → cuántos huecos con entidad dejaste atrás
+  (cada uno hace que todas las entidades, menos el maniquí, aparezcan un poco más seguido).
 - `PruebaTemblor`, `PruebaAviso` (el aviso de 4 entidades) → pasan ya. `PruebaVidrio` → la
   pared "help" más cercana empieza a romperse (`PruebaVidrioEn` dice cuál).
 - `PruebaObservador` / `PruebaNino` (con una columna), `PruebaCorredor`,
