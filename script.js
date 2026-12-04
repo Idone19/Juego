@@ -1821,7 +1821,7 @@ function removeEntity() {
   stopEntityAudio();
   entity = null;
   const shorten = 1 - getTension() * 0.5; // con más tensión aparecen más seguido
-  nextEntityAt = performance.now() + randomBetween(ENTITY_COOLDOWN) * shorten * 1000;
+  nextEntityAt = performance.now() + randomBetween(ENTITY_COOLDOWN) * shorten * spawnWaitFactor() * 1000;
 }
 
 function updateEntities(dt) {
@@ -1829,7 +1829,7 @@ function updateEntities(dt) {
   const now = performance.now();
 
   if (!entity) {
-    if (player.step >= ENTITY_MIN_STEPS && now >= nextEntityAt && !player.move && !calmZone()) {
+    if (player.step >= ENTITY_MIN_STEPS && now >= nextEntityAt && !player.move && !entitySpawnBlocked()) {
       if (!spawnEntity()) nextEntityAt = now + 1500; // no había hueco libre: probar en un rato
     }
     return;
@@ -3023,7 +3023,7 @@ function spawnWatcher() {
 function updateWatcher(dt) {
   const now = performance.now();
   if (!watcher) {
-    if (player.step >= WATCHER_MIN_STEPS && now >= nextWatcherAt && !player.move && !calmZone()) {
+    if (player.step >= WATCHER_MIN_STEPS && now >= nextWatcherAt && !player.move && !entitySpawnBlocked()) {
       if (!spawnWatcher()) nextWatcherAt = now + 2000;
     }
     return;
@@ -3065,7 +3065,7 @@ function updateWatcher(dt) {
     if (p >= 1) {
       stopWatcherAudio();
       watcher = null;
-      nextWatcherAt = now + randomBetween(WATCHER_COOLDOWN) * (1 - getTension() * 0.4) * 1000;
+      nextWatcherAt = now + randomBetween(WATCHER_COOLDOWN) * (1 - getTension() * 0.4) * spawnWaitFactor() * 1000;
       return;
     }
   }
@@ -3465,13 +3465,13 @@ function removeStalker() {
   stopStalkerAudio();
   stalker = null;
   const shorten = 1 - getTension() * 0.4;
-  nextStalkerAt = performance.now() + randomBetween(STALKER_COOLDOWN) * shorten * 1000;
+  nextStalkerAt = performance.now() + randomBetween(STALKER_COOLDOWN) * shorten * spawnWaitFactor() * 1000;
 }
 
 function updateStalker(dt) {
   const now = performance.now();
   if (!stalker) {
-    if (player.step >= STALKER_MIN_STEPS && now >= nextStalkerAt && !calmZone()) {
+    if (player.step >= STALKER_MIN_STEPS && now >= nextStalkerAt && !entitySpawnBlocked()) {
       if (!spawnStalker()) nextStalkerAt = now + 2000;
     }
     return;
@@ -3915,7 +3915,7 @@ function spawnRunner() {
 function endRunner() {
   stopRunnerAudio();
   runner = null;
-  nextRunnerAt = performance.now() + randomBetween(RUNNER_COOLDOWN) * 1000;
+  nextRunnerAt = performance.now() + randomBetween(RUNNER_COOLDOWN) * spawnWaitFactor() * 1000;
 }
 
 function isPlayerHidden() {
@@ -3930,7 +3930,7 @@ function updateRunner(dt) {
   }
   const now = performance.now();
   if (!runner) {
-    if (player.step >= RUNNER_MIN_STEPS && now >= nextRunnerAt && !player.move && !calmZone()) {
+    if (player.step >= RUNNER_MIN_STEPS && now >= nextRunnerAt && !player.move && !entitySpawnBlocked()) {
       if (!spawnRunner()) nextRunnerAt = now + 3000;
     }
     return;
@@ -4399,6 +4399,62 @@ function calmZone() {
   // Cerca de la puerta (y en la tienda) no aparecen entidades: es la zona de reposo
   if (gameMode === 'tienda' || transition) return true;
   return !doorPassed && player.x > DOOR_COL - SHOP_CALM_COLUMNS;
+}
+
+// ─────────────────────────────────────────────────────────────
+// PRESIÓN DE LOS HUECOS SALTEADOS
+// Cada hueco con una entidad que dejás atrás (la Muñeca, Boba, el Observador,
+// el Niño, el Asaltador) sube de a poco la frecuencia de TODAS las entidades
+// (menos el maniquí, que sigue igual). Para que siga siendo pasable: cuando ya
+// hay varias a la vez, el aumento se frena, y con 3 o más no aparece ninguna
+// nueva hasta que se vaya alguna.
+// ─────────────────────────────────────────────────────────────
+const PRESSURE_STEP = 0.07; // cuánto sube por cada hueco salteado
+const PRESSURE_MAX = 1.2; // tope: las esperas llegan a ser ~2,2 veces más cortas
+let skippedNiches = 0;
+const skippedThreats = new WeakSet();
+
+function nichePressure() {
+  return Math.min(PRESSURE_MAX, skippedNiches * PRESSURE_STEP);
+}
+
+function activeThreatCount() {
+  return [entity, watcher, stalker, runner, kid, asalt, hallu].filter(Boolean).length;
+}
+
+// Multiplicador de las esperas entre apariciones (1 = normal, menos = más seguido)
+function spawnWaitFactor() {
+  let p = nichePressure();
+  const n = activeThreatCount();
+  if (n >= 2) p *= 0.5; // ya hay varias: el aumento se frena
+  return 1 / (1 + p);
+}
+
+// Multiplicador de las probabilidades por tirada (1 = normal, más = más seguido)
+function spawnChanceFactor() {
+  return 1 / spawnWaitFactor();
+}
+
+// Equilibrio: con la presión alta y 3 entidades o más a la vez, no aparece ninguna nueva
+function crowdBrake() {
+  return skippedNiches > 0 && activeThreatCount() >= 3;
+}
+
+// Donde las entidades no deben aparecer (zona tranquila o demasiadas a la vez)
+function entitySpawnBlocked() {
+  return calmZone() || crowdBrake();
+}
+
+// Cuenta los huecos con entidad que quedaron atrás (cada entidad una sola vez)
+function updateNichePressure() {
+  if (gameMode !== 'pasillo' || gameOver) return;
+  const px = Math.floor(player.x);
+  for (const e of [entity, watcher, kid, asalt]) {
+    if (e && typeof e.cellX === 'number' && !skippedThreats.has(e) && px > e.cellX) {
+      skippedThreats.add(e);
+      skippedNiches += 1;
+    }
+  }
 }
 
 // ── Texturas dibujadas por código (andan con file://) ──
@@ -9658,11 +9714,11 @@ function spawnKid(cx) {
 function updateKid(dt) {
   const now = performance.now();
   if (!kid) {
-    if (player.step < KID_MIN_STEPS || now < nextKidAt || calmZone()) return;
+    if (player.step < KID_MIN_STEPS || now < nextKidAt || entitySpawnBlocked()) return;
     const cx = findKidCrossing();
     if (cx === null || kidRolledColumns.has(cx)) return;
     kidRolledColumns.add(cx);
-    if (Math.random() >= KID_CHANCE) return;
+    if (Math.random() >= Math.min(0.6, KID_CHANCE * spawnChanceFactor())) return;
     if (items.some((it) => !it.picked && it.cellX === cx)) return;
     if (entity && entity.cellX === cx) return;
     spawnKid(cx);
@@ -9696,7 +9752,7 @@ function updateKid(dt) {
     if ((k.dir > 0 && k.y >= target) || (k.dir < 0 && k.y <= target)) {
       stopKidAudio();
       kid = null;
-      nextKidAt = now + randomBetween(KID_COOLDOWN) * 1000;
+      nextKidAt = now + randomBetween(KID_COOLDOWN) * spawnWaitFactor() * 1000;
       return;
     }
   }
@@ -9974,8 +10030,8 @@ function stopHallucination() {
 function updateHallucination(dt) {
   const now = performance.now();
   if (!hallu) {
-    if (player.step < HALLU_MIN_STEPS || now < nextHalluAt || calmZone() || runner || gameOver) return;
-    nextHalluAt = now + randomBetween(HALLU_COOLDOWN) * 1000;
+    if (player.step < HALLU_MIN_STEPS || now < nextHalluAt || entitySpawnBlocked() || runner || gameOver) return;
+    nextHalluAt = now + randomBetween(HALLU_COOLDOWN) * spawnWaitFactor() * 1000;
     spawnHallucination();
     return;
   }
@@ -10370,12 +10426,12 @@ function asaltIsLit() {
 function updateAsaltador(dt) {
   const now = performance.now();
   if (!asalt) {
-    if (player.step < ASALT_MIN_STEPS || now < nextAsaltAt || calmZone() || gameOver) return;
+    if (player.step < ASALT_MIN_STEPS || now < nextAsaltAt || entitySpawnBlocked() || gameOver) return;
     if (!spawnAsaltador()) {
       nextAsaltAt = now + 1500; // no había hueco: probar en un rato
       return;
     }
-    nextAsaltAt = now + randomBetween(ASALT_COOLDOWN) * 1000;
+    nextAsaltAt = now + randomBetween(ASALT_COOLDOWN) * spawnWaitFactor() * 1000;
     return;
   }
   const a = asalt;
@@ -12761,6 +12817,7 @@ function gameLoop() {
       updateKid(dt);
       updateHallucination(dt);
       updateAsaltador(dt);
+      updateNichePressure(); // huecos con entidad que quedaron atrás
       updateHide(dt);
       updateHelpKnocks();
       updateHelpBreak(dt); // rarísimo: el vidrio se rompe
