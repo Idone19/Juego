@@ -28,6 +28,7 @@ Config.FLOOR_OFFSET = 0.125
 
 -- Oscuridad (como la web): todo se vuelve negro a 16 casillas
 Config.FOG_CELLS = 16
+Config.FOG_TENSION_LOSS = 8 -- con la tensión al máximo (paso 300) se ve hasta 16 - 8 = 8 casillas
 Config.AMBIENT_DARKNESS = 0.35 -- penumbra general sin linterna
 
 -- Cuántas columnas se construyen alrededor del jugador
@@ -586,6 +587,7 @@ Config.HELP = {
 	BREAK_CHANCE = 0.035,
 	BREAK_DISTANCE = 4.5,
 	BREAK_KNOCKS = 13,
+	STARE_SECONDS = 15, -- mirarla de frente tanto tiempo: pestañeás
 	SOUNDS = {
 		Golpes = { "rbxassetid://94070671758839", "rbxassetid://133250880927643", "rbxassetid://87740389590422" },
 		Raja = { "rbxassetid://138546126362327", "rbxassetid://72449011819529" },

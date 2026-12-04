@@ -985,7 +985,10 @@ local function updateLighting()
 	for _, f in beamOut do
 		f.Visible = on
 	end
-	Lighting.FogEnd = (Config.FOG_CELLS + (if on then Config.FLASHLIGHT_FOG_BONUS * flashlight.intensity else 0)) * C
+	-- la oscuridad se acerca a medida que sube la tensión (de 16 a 8 casillas en 300 pasos)
+	local tension = math.min(1, state.step / Config.STEPS_TO_MAX_TENSION)
+	local fogCells = Config.FOG_CELLS - tension * Config.FOG_TENSION_LOSS
+	Lighting.FogEnd = (fogCells + (if on then Config.FLASHLIGHT_FOG_BONUS * flashlight.intensity else 0)) * C
 	if not on then
 		return
 	end
@@ -6339,6 +6342,85 @@ end
 			end
 		end
 
+		-- ── Parpadeo: si te quedás mirando una pared "help" 15 s, pestañeás ──
+		local stare = { t = 0, blink = nil } -- blink = segundos desde que empezó
+		local lidGui = screenGui("Parpados", 4)
+		local lidView = frame(lidGui, BLACK, 1)
+		lidView.ClipsDescendants = true
+		local LID = Color3.fromRGB(5, 1, 1)
+		local lidTop = frame(lidView, LID, 0)
+		local lidTopCurve = frame(lidView, LID, 0)
+		local lidBottom = frame(lidView, LID, 0)
+		local lidBottomCurve = frame(lidView, LID, 0)
+		for _, f in { lidTopCurve, lidBottomCurve } do
+			f.AnchorPoint = Vector2.new(0.5, 0.5)
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(1, 0) -- el borde del párpado es curvo
+			corner.Parent = f
+		end
+		local lidRed = frame(lidView, Color3.fromRGB(60, 4, 4), 1) -- la luz a través de la piel
+		lidRed.Size = UDim2.fromScale(1, 1)
+		lidGui.Enabled = false
+
+		local function lookingAtHelpWall(): boolean
+			if state.move then
+				return false
+			end
+			local cx = math.floor(state.x)
+			for _, key in { Enum.KeyCode.A, Enum.KeyCode.D } do
+				local look = LOOK_KEYS[key]
+				if state.lookTarget == look.angle and math.abs(state.lookOffset - look.angle) <= 0.2 then
+					if tile(cx, look.row) == "#" and isHelpWall(cx, look.row) then
+						return true
+					end
+				end
+			end
+			return false
+		end
+
+		local function updateBlink(dt: number, active: boolean)
+			if stare.blink then
+				stare.blink += dt
+				if stare.blink > 0.42 then
+					stare.blink = nil
+				end
+			end
+			if not active or not lookingAtHelpWall() then
+				stare.t = 0
+			else
+				stare.t += dt
+				if stare.t >= HE.STARE_SECONDS then
+					stare.t = 0
+					stare.blink = 0
+				end
+			end
+			-- párpados: bajan rápido y suben más lento
+			local b = stare.blink
+			lidGui.Enabled = b ~= nil
+			if not b then
+				return
+			end
+			lidView.Position = view.Position
+			lidView.Size = view.Size
+			local close = if b < 0.12 then b / 0.12 elseif b < 0.2 then 1 else math.max(0, 1 - (b - 0.2) / 0.22)
+			local k = close * close * (3 - 2 * close)
+			local half = viewH / 2
+			local reach = half * 1.08 * k
+			local curve = viewH * 0.12 * (1 - k * 0.6)
+			local top = math.max(0, reach - curve)
+			lidTop.Size = UDim2.fromOffset(viewW, top)
+			lidTop.Position = UDim2.fromOffset(0, 0)
+			lidTopCurve.Size = UDim2.fromOffset(viewW * 1.5, curve * 2)
+			lidTopCurve.Position = UDim2.fromOffset(viewW / 2, top)
+			lidTopCurve.Visible = k > 0
+			lidBottom.Size = UDim2.fromOffset(viewW, top)
+			lidBottom.Position = UDim2.fromOffset(0, viewH - top)
+			lidBottomCurve.Size = lidTopCurve.Size
+			lidBottomCurve.Position = UDim2.fromOffset(viewW / 2, viewH - top)
+			lidBottomCurve.Visible = k > 0
+			lidRed.BackgroundTransparency = if k > 0.85 then 1 - (k - 0.85) * 2 else 1
+		end
+
 		-- ── El gatito: maúlla sin parar mientras estés cerca ──
 		local cat = { nearest = nil, dist = math.huge, checkAt = 0, nextMeowAt = 0, last = 0 }
 		local function updateCat(active: boolean)
@@ -6970,6 +7052,7 @@ end
 			local frameHelp = updateAnimatedWalls()
 			updateCircleAudio(dt, active)
 			updateHelp(dt, frameHelp, active)
+			updateBlink(dt, active)
 			updateShards(dt)
 			updateCat(active)
 			updateQuake(dt, active)
@@ -7006,6 +7089,8 @@ end
 			bat.announced = false
 			bat.cardAt = nil
 			cat.nextMeowAt = 0
+			stare.t = 0
+			stare.blink = nil
 			for part in animated do
 				animated[part] = nil
 			end
