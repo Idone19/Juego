@@ -43,8 +43,13 @@ El código está en Luau dentro de `src/` y se pasa a Roblox Studio con
   paso 1000 (con `PruebaIr` 1000 quedás a un paso de ella). Sin llave, quedarte
   4 s frente a la puerta (o apretar E) dispara el final con el Corredor.
 - `workspace:SetAttribute("PruebaCalma", true)` → no aparecen entidades (para probar tranquilo).
+- `workspace:SetAttribute("PruebaNueva", "novia")` → aparece ya una entidad nueva ("novia",
+  "colgado", "hueco", "oyente", "devoradora"); `NuevaActiva` dice cuál está y en qué fase.
+- `workspace:SetAttribute("PruebaLinterna", true)` / `false` → prende o apaga la linterna.
+- `workspace:SetAttribute("PruebaReiniciar", true)` → vuelve a empezar (sin apretar W).
+- `workspace:GetAttribute("Monedas")` → cuántas monedas juntaste.
 - `workspace:SetAttribute("PruebaSusto", "muneca")` → el susto de esa entidad ya ("ojo" = Bob,
-  "muneca", "sombra" = Boba, "corredor", "asaltador"); W para volver a empezar.
+  "muneca", "sombra" = Boba, "corredor", "asaltador", y las nuevas); W para volver a empezar.
 - `workspace:GetAttribute("PresionHuecos")` → cuántos huecos con entidad dejaste atrás
   (cada uno hace que todas las entidades, menos el maniquí, aparezcan un poco más seguido).
 - `PruebaTemblor`, `PruebaAviso` (el aviso de 4 entidades) → pasan ya. `PruebaVidrio` → la

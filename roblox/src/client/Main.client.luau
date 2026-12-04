@@ -129,6 +129,10 @@ task.spawn(function()
 	for _, id in Config.TIENDA.ETIQUETAS do
 		table.insert(images, id)
 	end
+	for _, n in Config.NUEVAS do
+		table.insert(images, n.IMAGE)
+	end
+	table.insert(images, Config.MONEDAS.ICON)
 	for _, def in Config.ENTITY_TYPES do
 		table.insert(ids, def.scareSound)
 	end
@@ -7644,9 +7648,9 @@ end
 				y = Config.EYE_HEIGHT + math.sin(now() * 1.3) * 0.15
 				pos = Vector3.new(e.x * C, y, (CY + 0.5) * C)
 			elseif e.id == "devoradora" then
-				visible = e.phase == "aparece"
+				visible = e.phase == "aparece" and e.side ~= nil
 				y = Config.EYE_HEIGHT
-				pos = Vector3.new((state.x + 0.25) * C, y, (CY + 0.5 + e.side * 0.42) * C)
+				pos = if visible then Vector3.new((state.x + 0.25) * C, y, (CY + 0.5 + e.side * 0.42) * C) else nil
 				cardImg.ImageTransparency = if math.random() < 0.12 then 0.6 else 0
 			end
 			if not visible or not pos then
@@ -7688,7 +7692,8 @@ end
 				size = m * (0.3 + 1.6 * k * k)
 				white.Visible = t < 0.06 or math.random() < 0.12
 				local s = 10 * (1 - math.min(1, t / 2))
-				x, y = cx + (math.random() - 0.5) * s, cy + (math.random() - 0.5) * s
+				-- la cara está arriba en la imagen: se baja para que quede en el medio
+				x, y = cx + (math.random() - 0.5) * s, cy + size * 0.3 + (math.random() - 0.5) * s
 				showStatic(10, 0.12)
 			elseif go.typeId == "colgado" then
 				-- cae desde arriba cabeza abajo y se da vuelta frente a vos

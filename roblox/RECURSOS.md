@@ -224,3 +224,17 @@ Las grabaciones viejas (muneca.mp3 / boba.mp3 y los gritos sintetizados) ya no s
 
 Se eligieron midiendo cada candidato en Studio (cuándo pega, cuánta fuerza y cuánto dura) y
 descartando los sacados de otros juegos (Doors, FNAF, Granny, Baldi...), que Roblox puede borrar.
+## Entidades nuevas (solo Roblox) y monedas
+
+Todo gratis de la Tienda de creadores, ya publicado en Roblox (no subido por nosotros).
+Imágenes revisadas una por una: sin sangre (se descartaron las que tenían chorreaduras rojas
+y una foto real muy agresiva). Sonidos de presencia de Pro Sound Effects (librería con licencia).
+
+| Entidad | Imagen (decal → imagen) | Presencia | Jumpscare |
+|---|---|---|---|
+| La Novia | 18762040728 → 18762040705 | 9114170124 (susurros y lamentos) | 79670392047363 |
+| El Colgado | 9586201292 → 9586201283 | 9118714001 (sogas que crujen), risa 9114571613 | 107706274016838 |
+| El del Hueco | 1510958388 → 1510958380 | risitas 9114571307, 9114571613, 9114571144 | 116969678101231 |
+| El Oyente | 114420231235202 → 103604784338335 | 9120494464 (respiración), al pasar 9113586280 | 132287165710104 |
+| La Devoradora | 96879745657235 → 97223616903339 | 9114353038 (zumbido oscuro), risa 9114571144 | 139354034524746 |
+| Moneda | 115455121657197 → 89662831669760 | — | sonido 130378474223829 |
