@@ -831,7 +831,7 @@ Config.MENU_SONIDOS = {
 -- product = 0 mientras el juego no esté publicado; cuando se publique se
 -- crean los productos y se ponen sus números acá.
 Config.DONACIONES = {
-	{ robux = 1, product = 0 },
+	{ robux = 5, product = 0 },
 	{ robux = 10, product = 0 },
 	{ robux = 50, product = 0 },
 	{ robux = 100, product = 0 },

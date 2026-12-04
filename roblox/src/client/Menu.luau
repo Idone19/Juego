@@ -16,6 +16,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Lang = require(Shared:WaitForChild("Lang"))
+local Tactil = require(script.Parent:WaitForChild("Tactil"))
 local L = Lang.t
 
 local player = Players.LocalPlayer
@@ -691,6 +692,7 @@ function Menu.new(opts)
 	local t0 = os.clock()
 	local glitchUntil = 0
 	function api.update(dt: number)
+		help.Visible = not Tactil.on() -- en el celu se toca la opción directamente
 		-- Modo de prueba: workspace:SetAttribute("PruebaMenu", "opciones")
 		--   páginas: inicio, opciones, rankings, mios, donaciones,
 		--   lista:mundial / lista:semanal / lista:donadores, filtro:20, idioma:es, foco:2, jugar

@@ -104,7 +104,7 @@ subidas por mes según la cuenta.
 ## Menú, idiomas, rankings y donaciones
 
 - El juego arranca en el menú (`src/client/Menu.luau`): JUGAR, OPCIONES (idioma), TOP RANKINGS
-  (top mundial, top semanal con filtros 100/50/20/10, tus pasos) y DONACIONES (1 a 1.000.000 R$ y top de donadores).
+  (top mundial, top semanal con filtros 100/50/20/10, tus pasos) y DONACIONES (5 a 1.000.000 R$ y top de donadores).
 - Idiomas en `src/shared/Lang.luau`: inglés (predeterminado), español, portugués y japonés.
 - El servidor (`src/server/Datos.server.luau`) guarda récords, rankings, idioma y donaciones en DataStores.
   **Solo funciona con el juego publicado**; sin publicar, el menú avisa "funciona cuando el juego esté publicado".
@@ -125,6 +125,18 @@ subidas por mes según la cuenta.
   un 8 % (tope 35 %); con 2 entidades el aumento se frena y con 3 no aparece ninguna.
 - Las monedas las cuenta el servidor (`Moneda`, `Comprar`) y son de cada partida: al morir volvés a 0.
 - Cada opción muestra la imagen del objeto (o un cartel "x4" para los boosts).
+
+## Celular (modo táctil)
+
+- `src/client/Tactil.luau` detecta pantalla táctil sin teclado y el juego se pone solo en modo celular.
+- Botones (`Tactil` ScreenGui): abajo a la izquierda ▲ avanzar y ▼ mirar atrás; abajo a la derecha ◄ ►,
+  y arriba de esos la linterna y el mapa si los tenés. Van sobre los costados con ojos; si no hay
+  costados anchos, en las esquinas. En la tienda ▲▼ caminan y ◄ ► giran mientras se mantienen.
+- Lo demás se toca directamente: los avisos ("abrir la puerta", "esconderse"), los objetos del
+  inventario, la pestaña TAB, el diálogo y sus respuestas, "saltear", y en la pantalla de muerte
+  cada mitad del texto (otra vez / menú). Los botones llaman a las mismas funciones que el teclado.
+- Se apaga el joystick de Roblox (`GuiService.TouchControlsEnabled = false`).
+- Prueba en Studio: `workspace:SetAttribute("PruebaCelular", true)` (false o nil para volver).
 
 ## Descansos (la tienda otra vez en los pasos 3000 y 5000)
 

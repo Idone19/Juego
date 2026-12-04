@@ -21,6 +21,7 @@ local Lang = require(Shared:WaitForChild("Lang"))
 local L = Lang.t -- traduce una frase al idioma elegido (ver Lang.luau)
 local Menu = require(script.Parent:WaitForChild("Menu"))
 local Ventana = require(script.Parent:WaitForChild("Ventana"))
+local Tactil = require(script.Parent:WaitForChild("Tactil"))
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
@@ -64,6 +65,12 @@ local LOOK_KEYS = {
 	[Enum.KeyCode.D] = { angle = math.pi / 2, row = CY + 1 },
 }
 local heldLookKeys = {}
+-- Teclas virtuales (los botones del celular): press/release son las mismas
+-- funciones que usa el teclado (se conectan más abajo); held = las que se mantienen.
+local virtualKeys = { held = {}, press = nil, release = nil }
+local function keyDown(k: Enum.KeyCode): boolean
+	return UserInputService:IsKeyDown(k) or virtualKeys.held[k] == true
+end
 local lookAnywhere = { on = false } -- la Devoradora: se puede mirar a los costados aunque haya pared
 
 local function canLook(key: Enum.KeyCode): boolean
@@ -634,6 +641,27 @@ local function label(parent: Instance, text: string, size: number): TextLabel
 	return l
 end
 
+-- Hace que tocar (o clickear) un elemento sea como apretar una tecla: los
+-- avisos "E ...", los objetos del inventario, el diálogo, la pantalla de muerte.
+local function tapKey(obj: GuiObject, keyFn: () -> Enum.KeyCode?): TextButton
+	local b = Instance.new("TextButton")
+	b.Name = "Toque"
+	b.Text = ""
+	b.BackgroundTransparency = 1
+	b.AutoButtonColor = false
+	b.Size = UDim2.fromScale(1, 1)
+	b.ZIndex = obj.ZIndex + 1
+	b.Parent = obj
+	b.Activated:Connect(function()
+		local k = keyFn()
+		if k and virtualKeys.press then
+			virtualKeys.press(k)
+			virtualKeys.release(k)
+		end
+	end)
+	return b
+end
+
 -- Al cambiar el idioma se vuelven a traducir los textos fijos (los que se
 -- escriben una sola vez al armar la pantalla)
 Lang.onChange(function()
@@ -660,8 +688,12 @@ rightHint.TextTransparency = 0.45
 -- Mensaje temporal (arriba, al centro)
 local toastLabel = label(view, "", 18)
 toastLabel.TextColor3 = Color3.new(1, 1, 1)
-toastLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+toastLabel.AnchorPoint = Vector2.new(0.5, 0)
 toastLabel.Position = UDim2.fromScale(0.5, 0.18)
+-- ancho fijo y en varias líneas: un mensaje largo no se mete debajo de las monedas
+toastLabel.AutomaticSize = Enum.AutomaticSize.Y
+toastLabel.Size = UDim2.new(1, -60, 0, 0)
+toastLabel.TextWrapped = true
 
 -- Avisos de acción ("E 懐中電灯を拾う"), apilados de abajo hacia arriba
 local promptQueue = {}
@@ -702,21 +734,49 @@ for i = 1, 3 do
 	local text = label(box, "", 16)
 	text.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
 	box.Visible = false
-	promptBoxes[i] = { box = box, keyBox = keyBox, keyText = keyText, text = text }
+	local entry = { box = box, keyBox = keyBox, keyText = keyText, text = text, key = nil }
+	-- la zona para tocar va encima (no adentro: la caja ordena a sus hijos en fila)
+	local hit = Instance.new("Frame")
+	hit.BackgroundTransparency = 1
+	hit.AnchorPoint = Vector2.new(0.5, 1)
+	hit.ZIndex = 3
+	hit.Visible = false
+	hit.Parent = view
+	tapKey(hit, function()
+		return entry.key
+	end)
+	entry.hit = hit
+	promptBoxes[i] = entry
 end
-local function flushPrompts(viewH: number)
+local function flushPrompts(viewH: number, viewW: number?, bottomFree: number?)
 	local y = viewH * 0.93
+	-- si la pantalla es angosta, los avisos suben por encima del inventario y la
+	-- batería (abajo a los costados) para que no se tapen
+	local widest = 0
+	for i, b in promptBoxes do
+		if promptQueue[i] then
+			widest = math.max(widest, b.box.AbsoluteSize.X)
+		end
+	end
+	if viewW and (viewW - widest) / 2 < 210 then
+		y = math.min(y, viewH - 100, bottomFree or viewH)
+	end
 	for i, b in promptBoxes do
 		local p = promptQueue[i]
 		if p then
 			b.box.Visible = true
 			b.box.Position = UDim2.new(0.5, 0, 0, y)
-			b.keyBox.Visible = p.key ~= nil
+			b.keyBox.Visible = p.key ~= nil and not Tactil.on() -- (en el celu se toca el aviso)
 			b.keyText.Text = p.key or ""
+			b.key = if p.key then (Enum.KeyCode :: any)[p.key] else nil
+			b.hit.Visible = true
+			b.hit.Position = b.box.Position
+			b.hit.Size = UDim2.fromOffset(b.box.AbsoluteSize.X, b.box.AbsoluteSize.Y)
 			b.text.Text = L(p.text)
 			y -= 36
 		else
 			b.box.Visible = false
+			b.hit.Visible = false
 		end
 	end
 	table.clear(promptQueue)
@@ -752,8 +812,12 @@ local function getSlot(i: number)
 	local stateL = label(s, "", 10)
 	stateL.AnchorPoint = Vector2.new(0.5, 0.5)
 	stateL.Position = UDim2.fromOffset(132, 32)
-	slots[i] = { frame = s, icon = icon, key = keyL, state = stateL }
-	return slots[i]
+	local slot = { frame = s, icon = icon, key = keyL, state = stateL, tapKey = nil }
+	tapKey(s, function()
+		return slot.tapKey
+	end)
+	slots[i] = slot
+	return slot
 end
 local tabTab = frame(view, Color3.fromRGB(8, 2, 2), 0.25)
 tabTab.Size = UDim2.fromOffset(40, 46)
@@ -766,6 +830,9 @@ do
 	l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
 	l.AutomaticSize = Enum.AutomaticSize.None
 	l.Size = UDim2.fromScale(1, 1)
+	tapKey(tabTab, function()
+		return Enum.KeyCode.Tab
+	end)
 end
 
 local function updateInventory(dt: number)
@@ -791,6 +858,7 @@ local function updateInventory(dt: number)
 		local def = Config.ITEMS[itemType]
 		s.icon.Image = if def.image then Config.IMAGES[def.image] else ""
 		s.key.Text = def.key or def.badge or ""
+		s.tapKey = if def.key then (Enum.KeyCode :: any)[def.key] else nil
 		local on = (itemType == "linterna" and flashlight.on) or ((itemType == "mapa" or itemType == "mapaPlus") and mapVisible)
 		s.state.Text = if def.key then (if on then "ON" else "OFF") else ""
 		local col = if on then Color3.fromRGB(255, 233, 168) else Color3.fromRGB(150, 150, 150)
@@ -3501,10 +3569,18 @@ end
 		local said = label(box, "", 22)
 		said.TextColor3 = Color3.fromRGB(239, 230, 214)
 		said.Position = UDim2.fromOffset(20, 48)
+		-- tocar la caja = E (seguir); tocar una respuesta = 1 o 2
+		tapKey(box, function()
+			return Enum.KeyCode.E
+		end).ZIndex = 2
 		local choiceLabels = {}
 		for i = 1, 2 do
 			local c = label(box, "", 17)
 			c.Position = UDim2.fromOffset(40, 84 + (i - 1) * 26)
+			c.ZIndex = 3
+			tapKey(c, function()
+				return if i == 1 then Enum.KeyCode.One else Enum.KeyCode.Two
+			end)
 			choiceLabels[i] = c
 		end
 		local nextHint = label(box, "E ▸", 14)
@@ -4302,6 +4378,15 @@ end
 		local deathSteps = deathLabel(15, Color3.fromRGB(160, 150, 140), false)
 		local deathRetry = deathLabel(14, Color3.new(1, 1, 1), false)
 		deathRetry.Text = "W  でもう一度廊下へ"
+		-- tocar la mitad izquierda = W (otra vez), la derecha = M (menú)
+		tapKey(deathRetry, function()
+			return Enum.KeyCode.W
+		end).Size = UDim2.fromScale(0.5, 1)
+		local retryMenu = tapKey(deathRetry, function()
+			return Enum.KeyCode.M
+		end)
+		retryMenu.Position = UDim2.fromScale(0.5, 0)
+		retryMenu.Size = UDim2.fromScale(0.5, 1)
 
 		gameOver = nil -- { at, typeId, duration, look, steps, title, sub }
 
@@ -4427,6 +4512,7 @@ end
 			local t = now() - gameOver.at
 			local inScare = t < gameOver.duration
 			scareImg.Rotation = 0 -- (algunos sustos nuevos la giran)
+			scareWhite.BackgroundColor3 = Color3.new(1, 1, 1) -- (la Devoradora lo tiñe)
 			deathTitle.Visible = not inScare
 			deathSub.Visible = not inScare
 			deathSteps.Visible = not inScare
@@ -4605,6 +4691,12 @@ end
 			if finish > 1.2 then
 				deathRetry.Visible = true
 				deathRetry.Text = L("W  でもう一度廊下へ") .. "      " .. L("M  メニュー")
+				deathRetry.TextSize = 14
+				if Tactil.on() then
+					-- (en el celu: más grande y sin las teclas; se toca cada mitad)
+					deathRetry.TextSize = 20
+					deathRetry.Text = "► " .. string.gsub(L("W  でもう一度廊下へ"), "^W%s+", "") .. "        ► " .. string.gsub(L("M  メニュー"), "^M%s+", "")
+				end
 				deathRetry.TextTransparency = 1 - (0.35 + 0.25 * math.sin(t * 3))
 				deathRetry.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 96)
 			end
@@ -5421,6 +5513,9 @@ end
 			skip.TextColor3 = Color3.fromRGB(230, 220, 200)
 			skip.TextTransparency = 0.45
 			skip.TextStrokeTransparency = 1
+			tapKey(skip, function()
+				return Enum.KeyCode.Space
+			end)
 			-- fundido a negro al pasar de una habitación a la otra
 			local fadeBlack = frame(av, BLACK, 1)
 			fadeBlack.Size = UDim2.fromScale(1, 1)
@@ -5975,18 +6070,18 @@ end
 					return
 				end
 				local turn = 0
-				if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+				if keyDown(Enum.KeyCode.A) then
 					turn -= 1
 				end
-				if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+				if keyDown(Enum.KeyCode.D) then
 					turn += 1
 				end
 				state.angle += turn * TIENDA.TURN_SPEED * dt
 				local move = 0
-				if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+				if keyDown(Enum.KeyCode.W) then
 					move += 1
 				end
-				if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+				if keyDown(Enum.KeyCode.S) then
 					move -= 1
 				end
 				if move ~= 0 then
@@ -6121,6 +6216,9 @@ end
 				barBottom.Position = UDim2.new(0, 0, 1, -bar)
 				barBottom.Size = UDim2.new(1, 0, 0, bar)
 				skip.Visible = intro ~= nil
+				if intro then
+					skip.Text = if Tactil.on() then "►  " .. string.gsub(L("Space  スキップ"), "^Space%s+", "") else L("Space  スキップ")
+				end
 				skip.Position = UDim2.new(1, -24, 1, -bar / 2)
 				local dark = 0
 				if intro then
@@ -7472,6 +7570,52 @@ end
 		local card, cardImg, cardGui = billboardCard("EntidadNueva", Vector2.new(400, 400))
 		cardImg.ScaleType = Enum.ScaleType.Fit
 		cardGui.Brightness = 2.5 -- brilla en la oscuridad: se la ve aparecer
+		-- La Devoradora es una cara NEGRA (sobre transparente): en el pasillo apagado no se
+		-- veía. Detrás lleva un disco tenue (como alumbrado) y un contorno violeta que late.
+		cardImg.ZIndex = 3
+		local cardDisc = Instance.new("Frame")
+		cardDisc.AnchorPoint = Vector2.new(0.5, 0.5)
+		cardDisc.Position = UDim2.fromScale(0.5, 0.5)
+		cardDisc.Size = UDim2.fromScale(0.95, 0.95)
+		cardDisc.BackgroundColor3 = Color3.fromRGB(120, 100, 135)
+		cardDisc.BorderSizePixel = 0
+		cardDisc.ZIndex = 1
+		cardDisc.Parent = cardGui
+		local discCorner = Instance.new("UICorner")
+		discCorner.CornerRadius = UDim.new(0.5, 0)
+		discCorner.Parent = cardDisc
+		local discFade = Instance.new("UIGradient") -- más claro en el medio
+		discFade.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.85),
+			NumberSequenceKeypoint.new(0.5, 0.25),
+			NumberSequenceKeypoint.new(1, 0.85),
+		})
+		discFade.Parent = cardDisc
+		local cardGlow = {}
+		for i = 0, 7 do
+			local a = i * math.pi / 4
+			local g = Instance.new("ImageLabel")
+			g.BackgroundTransparency = 1
+			g.AnchorPoint = Vector2.new(0.5, 0.5)
+			g.Size = UDim2.fromScale(1, 1)
+			g.Position = UDim2.new(0.5, math.cos(a) * 7, 0.5, math.sin(a) * 7)
+			g.ScaleType = Enum.ScaleType.Fit
+			g.ZIndex = 2
+			g.Parent = cardGui
+			table.insert(cardGlow, g)
+		end
+		local function setDevoradoraLook(on: boolean, img: string?, color: Color3?)
+			cardDisc.Visible = on
+			for _, g in cardGlow do
+				g.Visible = on
+				if on then
+					g.Image = img
+					g.ImageColor3 = color
+					g.ImageTransparency = 0.35 + 0.3 * math.abs(math.sin(now() * 6))
+				end
+			end
+		end
+		setDevoradoraLook(false)
 
 		-- ── Aviso de aparición: los bordes de la pantalla laten del lado de donde viene ──
 		local warnGui = screenGui("AvisoEntidad", 9)
@@ -7879,7 +8023,9 @@ end
 			if dg.Enabled then
 				dv.Position = view.Position
 				dv.Size = view.Size
-				dv.BackgroundTransparency = if e.phase == "inicio" then 1 - 0.55 * math.min(1, e.t / 1.5) else 0.45
+				dv.BackgroundTransparency = if e.phase == "inicio" then 1 - 0.55 * math.min(1, e.t / 1.5)
+					elseif e.phase == "aparece" then 0.7 -- (que se la vea)
+					else 0.45
 			end
 			if not e or gameOver then
 				card.Parent = nil
@@ -7937,6 +8083,7 @@ end
 				card.Parent = nil
 				return
 			end
+			setDevoradoraLook(e.id == "devoradora", cfg.IMAGE, Color3.fromRGB(200, 90, 255))
 			if shake > 0 then
 				pos += Vector3.new((math.random() - 0.5) * shake, (math.random() - 0.5) * shake, (math.random() - 0.5) * shake)
 			end
@@ -8010,6 +8157,9 @@ end
 				-- la oscuridad late y la cara crece con destellos
 				local k = math.min(1, t / 0.5)
 				size = m * (0.6 + 1.4 * k)
+				-- la cara es negra: atrás un violeta oscuro que late, así se recorta
+				white.Visible = true
+				white.BackgroundColor3 = Color3.fromRGB(70, 20, 100):Lerp(Color3.fromRGB(150, 60, 200), math.abs(math.sin(t * 9)))
 				img.Visible = math.random() > 0.15
 				flash.Visible = math.random() < 0.25
 				x, y = cx + (math.random() - 0.5) * 12, cy + (math.random() - 0.5) * 12
@@ -8419,8 +8569,9 @@ end
 		local inShop = gameMode == "tienda"
 		stepsLabel.Visible = not inShop
 		local forward = not inShop and state.lookTarget == 0 and not state.move and not state.hide and not doorDoom
-		leftHint.Visible = forward and canLook(Enum.KeyCode.A)
-		rightHint.Visible = forward and canLook(Enum.KeyCode.D)
+		-- (en el celu están los botones de flecha)
+		leftHint.Visible = forward and canLook(Enum.KeyCode.A) and not Tactil.on()
+		rightHint.Visible = forward and canLook(Enum.KeyCode.D) and not Tactil.on()
 		if inShop then
 			shop.prompts()
 		else
@@ -8448,7 +8599,8 @@ end
 		end
 		-- mensaje temporal (se apaga en el último medio segundo)
 		-- en la tienda, debajo del reloj
-		toastLabel.Position = UDim2.new(0.5, 0, 0, math.max(viewH * 0.18, if inShop then 104 else 0))
+		-- (debajo de los pasos, las monedas y el boost de arriba a la derecha)
+		toastLabel.Position = UDim2.new(0.5, 0, 0, math.max(viewH * 0.16, if inShop then 104 else 118))
 		if toast and now() < toast.untilTime then
 			toastLabel.Visible = true
 			toastLabel.Text = L(toast.text)
@@ -8456,7 +8608,14 @@ end
 		else
 			toastLabel.Visible = false
 		end
-		flushPrompts(viewH)
+		-- (arriba del inventario, si la pantalla es angosta y tienen que subir)
+		local bottomFree = viewH
+		for _, sl in slots do
+			if sl.frame.Visible then
+				bottomFree = math.min(bottomFree, sl.frame.AbsolutePosition.Y - view.AbsolutePosition.Y - 8)
+			end
+		end
+		flushPrompts(viewH, viewW, bottomFree)
 	end
 
 	-- ── Volver a empezar (la web recarga la página: todo de cero) ──
@@ -8538,15 +8697,11 @@ end
 		end,
 	})
 
-	-- ── Teclado ──
-	UserInputService.InputBegan:Connect(function(input, processed)
-		if processed then
-			return
-		end
+	-- ── Teclado (y los botones del celular, que llaman a las mismas funciones) ──
+	local function pressKey(key: Enum.KeyCode)
 		if menu.isOpen() then
 			return -- el menú se maneja con el mouse
 		end
-		local key = input.KeyCode
 		if ofertas.isOpen() then
 			ofertas.key(key) -- la ventana de compra se queda con el teclado
 			return
@@ -8633,20 +8788,159 @@ end
 		elseif LOOK_KEYS[key] and not table.find(heldLookKeys, key) then
 			table.insert(heldLookKeys, key)
 		end
-	end)
+	end
 
-	UserInputService.InputEnded:Connect(function(input)
-		local i = table.find(heldLookKeys, input.KeyCode)
+	local function releaseKey(key: Enum.KeyCode)
+		local i = table.find(heldLookKeys, key)
 		if i then
 			table.remove(heldLookKeys, i)
 		end
+	end
+	virtualKeys.press = pressKey
+	virtualKeys.release = releaseKey
+
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if processed or input.KeyCode == Enum.KeyCode.Unknown then
+			return
+		end
+		pressKey(input.KeyCode)
 	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		releaseKey(input.KeyCode)
+	end)
+
+	-- ─────────────────────────────────────────────────────────────
+	-- BOTONES DEL CELULAR
+	-- Abajo a la izquierda: avanzar y mirar atrás. Abajo a la derecha: mirar a la
+	-- izquierda y a la derecha (y arriba de esas, la linterna y el mapa si los
+	-- tenés). Van sobre los costados con ojos, así no tapan el pasillo; si la
+	-- pantalla no tiene costados anchos, van en las esquinas de abajo.
+	-- E, C, 1/2, TAB, etc.: se toca el aviso, el diálogo o el objeto del inventario.
+	-- ─────────────────────────────────────────────────────────────
+	local updateTouch = (function()
+		pcall(function()
+			game:GetService("GuiService").TouchControlsEnabled = false -- sin el joystick de Roblox
+		end)
+		local gui = screenGui("Tactil", 15)
+		gui.Enabled = false
+		local function touchButton(text: string, key: Enum.KeyCode, image: string?)
+			local b = Instance.new("TextButton")
+			b.AnchorPoint = Vector2.new(0.5, 0.5)
+			b.AutoButtonColor = false
+			b.BackgroundColor3 = Color3.fromRGB(14, 4, 4)
+			b.BackgroundTransparency = 0.25
+			b.Text = text
+			b.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+			b.TextScaled = true
+			b.TextColor3 = Color3.fromRGB(233, 225, 212)
+			b.Parent = gui
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0.5, 0)
+			corner.Parent = b
+			local stroke = Instance.new("UIStroke")
+			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			stroke.Color = Color3.fromRGB(150, 18, 18)
+			stroke.Thickness = 2
+			stroke.Transparency = 0.2
+			stroke.Parent = b
+			local pad = Instance.new("UIPadding")
+			for _, side in { "PaddingTop", "PaddingBottom", "PaddingLeft", "PaddingRight" } do
+				(pad :: any)[side] = UDim.new(0.24, 0)
+			end
+			pad.Parent = b
+			local icon = nil
+			if image then
+				b.Text = ""
+				icon = Instance.new("ImageLabel")
+				icon.BackgroundTransparency = 1
+				icon.ScaleType = Enum.ScaleType.Fit
+				icon.Size = UDim2.fromScale(1, 1)
+				icon.Image = image
+				icon.Parent = b
+			end
+			local down = false
+			local function release()
+				if down then
+					down = false
+					virtualKeys.held[key] = nil
+					releaseKey(key)
+					b.BackgroundColor3 = Color3.fromRGB(14, 4, 4)
+				end
+			end
+			-- (el ícono de adentro también recibe el toque: se escucha en los dos)
+			for _, target in { b, icon } do
+				target.InputBegan:Connect(function(input)
+					if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) and not down then
+						down = true
+						virtualKeys.held[key] = true
+						b.BackgroundColor3 = Color3.fromRGB(110, 10, 10)
+						pressKey(key)
+					end
+				end)
+				target.InputEnded:Connect(function(input)
+					if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+						release()
+					end
+				end)
+			end
+			return { button = b, release = release, icon = icon }
+		end
+		local forward = touchButton("▲", Enum.KeyCode.W)
+		local back = touchButton("▼", Enum.KeyCode.S)
+		local left = touchButton("◄", Enum.KeyCode.A)
+		local right = touchButton("►", Enum.KeyCode.D)
+		local lamp = touchButton("", Enum.KeyCode.F, Config.IMAGES[Config.ITEMS.linterna.image])
+		local map = touchButton("", Enum.KeyCode.M, Config.IMAGES[Config.ITEMS.mapa.image])
+		local all = { forward, back, left, right, lamp, map }
+
+		local function place(t, x: number, y: number, size: number)
+			t.button.Position = UDim2.fromOffset(x, y)
+			t.button.Size = UDim2.fromOffset(size, size)
+		end
+
+		return function()
+			local on = Tactil.on() and not menu.isOpen() and not gameOver and not ofertas.isOpen() and not transition
+			gui.Enabled = on
+			if not on then
+				for _, t in all do
+					t.release() -- que no quede ninguna "apretada"
+				end
+				return
+			end
+			local vp = camera.ViewportSize
+			local side = (vp.X - viewW) / 2
+			local wide = side >= 110 -- ¿hay costados (con ojos) para poner los botones?
+			local size = if wide then math.clamp(math.min(side * 0.42, vp.Y * 0.2), 52, 96) else math.clamp(vp.Y * 0.12, 48, 80)
+			local gap = size * 0.18
+			local margin = math.max(14, size * 0.3)
+			local yLow = vp.Y - margin - size / 2
+			-- izquierda: avanzar arriba, mirar atrás abajo
+			local lx = if wide then side / 2 else margin + size / 2
+			place(forward, lx, yLow - size - gap, size)
+			place(back, lx, yLow, size)
+			-- derecha: ◄ ►, y arriba linterna y mapa
+			local rc = if wide then vp.X - side / 2 else vp.X - margin - size - gap / 2
+			place(left, rc - size / 2 - gap / 2, yLow, size)
+			place(right, rc + size / 2 + gap / 2, yLow, size)
+			local small = size * 0.8
+			local yTop = yLow - size / 2 - gap - small / 2
+			lamp.button.Visible = has("linterna") and gameMode == "pasillo"
+			map.button.Visible = (has("mapa") or has("mapaPlus")) and gameMode == "pasillo"
+			place(lamp, rc - size / 2 - gap / 2, yTop, small)
+			place(map, rc + size / 2 + gap / 2, yTop, small)
+			lamp.button.BackgroundColor3 = if flashlight.on then Color3.fromRGB(90, 70, 20) else Color3.fromRGB(14, 4, 4)
+			map.button.BackgroundColor3 = if mapVisible then Color3.fromRGB(90, 70, 20) else Color3.fromRGB(14, 4, 4)
+			-- (en la tienda ▲▼ caminan y ◄ ► giran mientras se mantienen apretados)
+		end
+	end)()
 
 	-- ── Bucle principal ──
 	updateWorld()
 	updateItemSpawns()
 	lastColumn = math.floor(state.x)
 	RunService.RenderStepped:Connect(function(dt)
+		updateTouch()
 		applyBobAudio(dt)
 		applyEntityAudio(dt)
 		applyWatcherAudio(dt)
