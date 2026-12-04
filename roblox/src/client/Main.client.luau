@@ -558,12 +558,13 @@ vignette.Parent = darkView
 
 -- Con linterna: oscuridad con un "agujero" de luz en el centro
 local outsideDark = math.min(1, Config.AMBIENT_DARKNESS + 0.2)
+-- El círculo y los cuatro lados de afuera se tocan justo en el borde, en píxeles
+-- enteros: si se superponen queda una raya más oscura, y si queda un hueco, una clara.
 local beam = Instance.new("ImageLabel")
 beam.BackgroundTransparency = 1
 beam.Image = Config.IMAGES.Haz
 beam.ImageColor3 = BLACK
 beam.ImageTransparency = 1 - outsideDark
-beam.AnchorPoint = Vector2.new(0.5, 0.5)
 beam.Parent = darkView
 local beamOut = {} -- los cuatro lados de afuera del círculo
 for i = 1, 4 do
@@ -966,7 +967,8 @@ local function layoutScreen()
 		bars[2].Size = UDim2.fromOffset(vp.X, (vp.Y - h) / 2)
 	end
 	viewW, viewH = w, h
-	local pos = UDim2.fromOffset((vp.X - w) / 2, (vp.Y - h) / 2)
+	-- en píxeles enteros: así las capas de la oscuridad no se ven con rayas en las uniones
+	local pos = UDim2.fromOffset(math.floor((vp.X - w) / 2), math.floor((vp.Y - h) / 2))
 	view.Position = pos
 	view.Size = UDim2.fromOffset(w, h)
 	darkView.Position = pos
@@ -991,24 +993,26 @@ local function updateLighting()
 	-- el haz se mueve un poco al caminar (como la web: 60% del balanceo)
 	local cx = viewW / 2
 	local cy = viewH / 2 + (state.bob / Config.BOB_HEIGHT) * 8 * (viewH / 450) * 0.6
-	local r = math.min(viewW, viewH) * Config.FLASHLIGHT_RADIUS * (0.9 + 0.1 * i)
-	beam.Position = UDim2.fromOffset(cx, cy)
-	beam.Size = UDim2.fromOffset(r * 2, r * 2)
-	warm.Position = beam.Position
+	local r = math.round(math.min(viewW, viewH) * Config.FLASHLIGHT_RADIUS * (0.9 + 0.1 * i))
+	-- todo en píxeles enteros (la zona 4:3 también puede empezar en medio píxel)
+	local W, Hh = math.round(viewW), math.round(viewH)
+	local l, t = math.round(cx - r), math.round(cy - r)
+	local rr, b = l + 2 * r, t + 2 * r
+	beam.Position = UDim2.fromOffset(l, t)
+	beam.Size = UDim2.fromOffset(2 * r, 2 * r)
+	warm.Position = UDim2.fromOffset(l + r, t + r)
 	warm.Size = beam.Size
 	warm.ImageTransparency = 1 - 0.12 * i
 	flickerDark.BackgroundTransparency = 1 - (1 - i) * outsideDark
-	-- afuera del círculo: arriba, abajo, izquierda y derecha
-	-- (se superponen un píxel con el círculo para que no quede una rendija clara)
-	local l, t, rr, b = cx - r + 1, cy - r + 1, cx + r - 1, cy + r - 1
+	-- afuera del círculo: arriba, abajo, izquierda y derecha (pegados al borde, sin superponerse)
 	beamOut[1].Position = UDim2.fromOffset(0, 0)
-	beamOut[1].Size = UDim2.fromOffset(viewW, math.max(0, t))
+	beamOut[1].Size = UDim2.fromOffset(W, math.max(0, t))
 	beamOut[2].Position = UDim2.fromOffset(0, b)
-	beamOut[2].Size = UDim2.fromOffset(viewW, math.max(0, viewH - b))
+	beamOut[2].Size = UDim2.fromOffset(W, math.max(0, Hh - b))
 	beamOut[3].Position = UDim2.fromOffset(0, t)
-	beamOut[3].Size = UDim2.fromOffset(math.max(0, l), r * 2)
+	beamOut[3].Size = UDim2.fromOffset(math.max(0, l), 2 * r)
 	beamOut[4].Position = UDim2.fromOffset(rr, t)
-	beamOut[4].Size = UDim2.fromOffset(math.max(0, viewW - rr), r * 2)
+	beamOut[4].Size = UDim2.fromOffset(math.max(0, W - rr), 2 * r)
 end
 
 -- Todo lo que sigue va dentro de una función: así cada parte tiene su propio
