@@ -117,6 +117,14 @@ end
 -- Los gritos de los sustos se cargan al empezar, así suenan en el momento justo
 task.spawn(function()
 	local ids = { Config.BOB.SOUNDS.Susto, Config.CORREDOR.SCARE_SOUND }
+	-- la puerta y la tienda: así no se ven en blanco al entrar
+	local images = { Config.PUERTA.CARA, Config.PUERTA.HOJA, Config.PUERTA.CERRADA }
+	for _, id in Config.TIENDA.TEXTURES do
+		table.insert(images, id)
+	end
+	for _, id in Config.TIENDA.ETIQUETAS do
+		table.insert(images, id)
+	end
 	for _, def in Config.ENTITY_TYPES do
 		table.insert(ids, def.scareSound)
 	end
@@ -127,6 +135,12 @@ task.spawn(function()
 			snd.SoundId = id
 			table.insert(list, snd)
 		end
+	end
+	-- (las imágenes se precargan como Decal)
+	for _, id in images do
+		local d = Instance.new("Decal")
+		d.Texture = id
+		table.insert(list, d)
 	end
 	pcall(function()
 		game:GetService("ContentProvider"):PreloadAsync(list)
@@ -149,6 +163,7 @@ world.Name = "Pasillo"
 world.Parent = workspace
 
 local columns = {}
+local doorHooks = { build = nil } -- la celda 'D' (la puerta del paso 1000) la arma el juego más abajo
 
 local function makePart(parent: Instance, size: Vector3, pos: Vector3, color: Color3): Part
 	local p = Instance.new("Part")
@@ -227,7 +242,11 @@ local function buildColumn(cx: number)
 		if tile == "." then
 			buildFloor(model, cx, cy)
 		elseif tile == "D" then
-			makePart(model, Vector3.new(C, Config.WALL_HEIGHT, C), Vector3.new(x, Config.WALL_HEIGHT / 2, z), Config.COLORS.Puerta)
+			if doorHooks.build then
+				doorHooks.build(model, cx, cy)
+			else
+				makePart(model, Vector3.new(C, Config.WALL_HEIGHT, C), Vector3.new(x, Config.WALL_HEIGHT / 2, z), Config.COLORS.Puerta)
+			end
 		else
 			local touches = Corridor.tileAt(cx, cy - 1) == "."
 				or Corridor.tileAt(cx, cy + 1) == "."
@@ -325,6 +344,7 @@ end
 -- ─────────────────────────────────────────────────────────────
 local items = {} -- { type, def, cellX, row, part, decal, picked }
 local spawnedOnce = {}
+local keyState = { used = false } -- la llave ya abrió la puerta del paso 1000
 local itemsFolder = Instance.new("Folder")
 itemsFolder.Name = "Objetos"
 itemsFolder.Parent = workspace
@@ -340,6 +360,9 @@ local function spawnItem(itemType: string, fromColumn: number, toColumn: number)
 	local def = Config.ITEMS[itemType]
 	local start = fromColumn + math.floor(math.random() * math.max(1, toColumn - fromColumn + 1))
 	for cx = start, start + 2000 do
+		if def.maxSpawnColumn and cx > def.maxSpawnColumn then
+			return -- (la llave: nunca después de la puerta)
+		end
 		if Corridor.isNicheColumn(cx) then
 			local taken = false
 			for _, other in items do
@@ -393,7 +416,10 @@ local function updateItemSpawns()
 				waiting = true
 			end
 		end
-		if not has(itemType) and not waiting and not (def.afterDoor and state.x < Config.DOOR_COL) then
+		local skip = (def.afterDoor and state.x < Config.DOOR_COL)
+			or (def.beforeDoor and (keyState.used or Corridor.doorPassed))
+			or (itemType == "mapa" and has("mapaPlus")) -- el actualizado ya lo reemplaza
+		if not has(itemType) and not waiting and not skip then
 			if not spawnedOnce[itemType] then
 				spawnedOnce[itemType] = true
 				spawnItem(itemType, math.max(def.minColumn, px + 3), math.max(def.maxColumn or def.minColumn, px + 3))
@@ -425,9 +451,11 @@ local function playPickupSound(itemType: string)
 	if itemType == "linterna" then
 		playSfx("linternaLevantar")
 		playSfx("linternaManipular", 0.12)
-	elseif itemType == "mapa" then
+	elseif itemType == "mapa" or itemType == "mapaPlus" then
 		playSfx("mapaLevantar")
 		playSfx("mapaManipular", 0.1, 0.8)
+	else
+		playSound(Config.SOUNDS.Recoger, 1, 1)
 	end
 end
 
@@ -456,7 +484,7 @@ end
 -- ── Mapa ──
 local mapVisible = false
 local function hasAnyMap(): boolean
-	return has("mapa")
+	return has("mapa") or has("mapaPlus")
 end
 local function toggleMap()
 	if not hasAnyMap() then
@@ -720,7 +748,7 @@ local function updateInventory(dt: number)
 		local def = Config.ITEMS[itemType]
 		s.icon.Image = Config.IMAGES[def.image]
 		s.key.Text = def.key or ""
-		local on = (itemType == "linterna" and flashlight.on) or (itemType == "mapa" and mapVisible)
+		local on = (itemType == "linterna" and flashlight.on) or ((itemType == "mapa" or itemType == "mapaPlus") and mapVisible)
 		s.state.Text = if def.key then (if on then "ON" else "OFF") else ""
 		local col = if on then Color3.fromRGB(255, 233, 168) else Color3.fromRGB(150, 150, 150)
 		s.key.TextColor3 = col
@@ -764,6 +792,13 @@ meLine.AnchorPoint = Vector2.new(0.5, 0.5)
 meLine.Size = UDim2.fromOffset(12, 1)
 meLine.ZIndex = 3
 local itemDots = {}
+-- Mapa actualizado: entidades en rojo parpadeante (la lista la arma el juego más abajo)
+local minimapThreats = { list = function()
+	return {}
+end }
+local threatDots = {}
+local threatArrows = {}
+local threatLabels = {}
 
 local function updateMinimap()
 	mapPanel.Visible = mapVisible and hasAnyMap()
@@ -799,6 +834,84 @@ local function updateMinimap()
 	for i = n + 1, #itemDots do
 		itemDots[i].Visible = false
 	end
+	-- mapa actualizado: amenazas en rojo; flechas en el borde si están fuera del mapa
+	local upgraded = has("mapaPlus")
+	local blink = 0.5 + 0.5 * math.sin(now() * 1000 / 110)
+	local nd, na = 0, 0
+	local behindText, aheadText = false, false
+	if upgraded then
+		for _, th in minimapThreats.list() do
+			local col = th.x - startCol
+			local y = 8 + th.y * mcell
+			if col >= 0 and col < MINIMAP_COLS then
+				nd += 1
+				if not threatDots[nd] then
+					local glow = dot(Color3.fromRGB(255, 20, 30), 10)
+					local core = dot(Color3.fromRGB(255, 70, 70), 5)
+					threatDots[nd] = { glow = glow, core = core }
+				end
+				local d = threatDots[nd]
+				local gs = mcell * 2 * (1 + blink * 0.6)
+				d.glow.Visible = true
+				d.glow.Size = UDim2.fromOffset(gs, gs)
+				d.glow.BackgroundTransparency = 1 - (0.25 + 0.35 * blink)
+				d.glow.Position = UDim2.fromOffset(8 + col * mcell, y)
+				d.core.Visible = true
+				local cs = math.max(5, mcell * 0.9)
+				d.core.Size = UDim2.fromOffset(cs, cs)
+				d.core.BackgroundColor3 = Color3.fromRGB(255, 40 + 60 * blink, 40 + 60 * blink)
+				d.core.BackgroundTransparency = 1 - (0.6 + 0.4 * blink)
+				d.core.Position = d.glow.Position
+			else
+				na += 1
+				if not threatArrows[na] then
+					local l = label(mapPanel, "", 14)
+					l.AnchorPoint = Vector2.new(0.5, 0.5)
+					l.TextColor3 = Color3.fromRGB(255, 30, 40)
+					l.TextStrokeTransparency = 1
+					l.ZIndex = 4
+					threatArrows[na] = l
+				end
+				local behind = col < 0
+				local a = threatArrows[na]
+				a.Visible = true
+				a.Text = if behind then "◀" else "▶"
+				a.TextTransparency = 1 - (0.4 + 0.6 * blink)
+				a.Position = UDim2.fromOffset(if behind then 2 else 14 + MINIMAP_COLS * mcell, y)
+				if behind then
+					behindText = true
+				else
+					aheadText = true
+				end
+			end
+		end
+	end
+	for i = nd + 1, #threatDots do
+		threatDots[i].glow.Visible = false
+		threatDots[i].core.Visible = false
+	end
+	for i = na + 1, #threatArrows do
+		threatArrows[i].Visible = false
+	end
+	if #threatLabels == 0 then
+		for i = 1, 2 do
+			local l = label(mapPanel, if i == 1 then "後ろ！" else "前", 11)
+			l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+			l.TextColor3 = Color3.fromRGB(255, 30, 40)
+			l.TextStrokeTransparency = 1
+			l.AnchorPoint = Vector2.new(if i == 1 then 0 else 1, 0)
+			l.Position = if i == 1 then UDim2.new(0, 8, 1, 2) else UDim2.new(1, -8, 1, 2)
+			threatLabels[i] = l
+		end
+	end
+	threatLabels[1].Visible = behindText
+	threatLabels[2].Visible = aheadText
+	threatLabels[1].TextTransparency = 1 - (0.4 + 0.6 * blink)
+	threatLabels[2].TextTransparency = 1 - (0.4 + 0.6 * blink)
+	-- vos: rojo en el mapa común; blanco en el actualizado (para no confundirte)
+	local meColor = if upgraded then Color3.new(1, 1, 1) else Color3.fromRGB(255, 77, 77)
+	meDot.BackgroundColor3 = meColor
+	meLine.BackgroundColor3 = meColor
 	-- vos y hacia dónde mirás
 	local px = 8 + (state.x - startCol) * mcell
 	local py = 8 + state.y * mcell
@@ -885,6 +998,12 @@ end
 -- Todo lo que sigue va dentro de una función: así cada parte tiene su propio
 -- límite de 200 variables de Roblox (Luau) y el juego puede seguir creciendo.
 (function()
+	-- Estado general: "pasillo" o "tienda"; la transición blanca de la puerta y
+	-- el final sin llave (se usan en varias partes, se arman más abajo)
+	local gameMode = "pasillo"
+	local transition = nil -- { kind = "entrar" | "salir", phase, t }
+	local doorDoom = nil -- { t, phase, heard }
+
 	-- ─────────────────────────────────────────────────────────────
 	-- BOB (el ojo; STALKER de la web)
 	-- Aparece en el pasillo DETRÁS tuyo, a 6 casillas, flotando a la altura de
@@ -914,8 +1033,11 @@ end
 		end
 
 		function calmZone(): boolean
-			-- cerca de la puerta de la tienda no aparecen entidades
-			return state.x > Config.DOOR_COL - Config.SHOP_CALM_COLUMNS and state.x < Config.DOOR_COL
+			-- cerca de la puerta de la tienda (y en la tienda) no aparecen entidades
+			if gameMode == "tienda" or transition then
+				return true
+			end
+			return not Corridor.doorPassed and state.x > Config.DOOR_COL - Config.SHOP_CALM_COLUMNS
 		end
 
 		function bobFrameIndex(speed: number): number
@@ -1948,6 +2070,7 @@ end
 	local RUN, runner, nextRunnerAt, hideSideAvailable, isPlayerHidden, enterNiche
 	local exitNiche, updateHide, hideLookTarget, RSHEET, runnerFrameIndex, runnerFrameOffset
 	local stopRunnerAudio, applyRunnerAudio, updateRunner, updateRunnerVisual
+	local startRunnerAudio, playRunnerStep, updateRunnerAudio
 	do
 		RUN = Config.CORREDOR
 		runner = nil
@@ -2097,7 +2220,7 @@ end
 			return math.clamp(1 - dist / RUN.START_AHEAD, 0, 1)
 		end
 
-		local function startRunnerAudio()
+		function startRunnerAudio()
 			if runnerAudio then
 				runnerAudio.rumble:Destroy()
 			end
@@ -2149,7 +2272,7 @@ end
 			end
 		end
 
-		local function playRunnerStep(dist: number)
+		function playRunnerStep(dist: number)
 			local c = runnerCloseness(dist)
 			local list = RUN.SOUNDS.Pasos
 			playSound(list[math.random(1, #list)], math.min(1, 0.05 + 0.9 * c * c), 0.85 + math.random() * 0.2)
@@ -2167,7 +2290,7 @@ end
 			end
 		end
 
-		local function updateRunnerAudio(dist: number)
+		function updateRunnerAudio(dist: number)
 			local a = runnerAudio
 			if not a or a.stopping then
 				return
@@ -2207,6 +2330,9 @@ end
 		end
 
 		function updateRunner(dt: number)
+			if doorDoom then
+				return -- en el final sin llave lo mueve la puerta
+			end
 			if corrMannequin and not runner then
 				nextRunnerAt = math.max(nextRunnerAt, now() + 8) -- el maniquí bloquea el camino
 				return
@@ -2928,6 +3054,7 @@ end
 	local TALK = Config.MANIQUI_TALK
 	local corrMannequin, dialogue, updateCorrMannequin, updateCorrMannequinVisual, removeCorrMannequin
 	local advanceDialogue, chooseDialogue, updateDialogue, updateDialogueVisual, nextCorrMannequinAt
+	local newMannequinRig, creak, startTalk
 	do
 		corrMannequin = nil
 		dialogue = nil
@@ -2941,73 +3068,8 @@ end
 		local APRON = Color3.fromRGB(104, 36, 30)
 		local TAG = Color3.fromRGB(200, 193, 174)
 
-		local model = Instance.new("Model")
-		model.Name = "Maniqui"
-		local pool = { e = {}, c = {}, b = {} }
-		local used = { e = 0, c = 0, b = 0 }
-
-		local function newPart(): Part
-			local part = Instance.new("Part")
-			part.Anchored = true
-			part.CanCollide = false
-			part.CanQuery = false
-			part.CanTouch = false
-			part.CastShadow = false
-			part.Material = Enum.Material.SmoothPlastic
-			part.TopSurface = Enum.SurfaceType.Smooth
-			part.BottomSurface = Enum.SurfaceType.Smooth
-			part.Parent = model
-			return part
-		end
-		local function ellipsoidPart(): Part
-			used.e += 1
-			local part = pool.e[used.e]
-			if not part then
-				part = newPart()
-				local mesh = Instance.new("SpecialMesh")
-				mesh.MeshType = Enum.MeshType.Sphere
-				mesh.Parent = part
-				pool.e[used.e] = part
-			end
-			return part
-		end
-		local function cylinderPart(): Part
-			used.c += 1
-			local part = pool.c[used.c]
-			if not part then
-				part = newPart()
-				part.Shape = Enum.PartType.Cylinder
-				pool.c[used.c] = part
-			end
-			return part
-		end
-		local function ballPart(): Part
-			used.b += 1
-			local part = pool.b[used.b]
-			if not part then
-				part = newPart()
-				part.Shape = Enum.PartType.Ball
-				pool.b[used.b] = part
-			end
-			return part
-		end
-		-- la cara: una lámina finita delante de la cabeza con el dibujo
-		local facePart = newPart()
-		facePart.Transparency = 1
-		local faceDecal = Instance.new("Decal")
-		faceDecal.Texture = MAN.FACE
-		faceDecal.Face = Enum.NormalId.Front
-		faceDecal.Parent = facePart
-		-- una luz suave delante, para que se note la forma (fibra de vidrio)
-		local lampPart = newPart()
-		lampPart.Transparency = 1
-		lampPart.Size = Vector3.new(0.2, 0.2, 0.2)
-		local lamp = Instance.new("PointLight")
-		lamp.Brightness = 1.2
-		lamp.Range = 9
-		lamp.Color = Color3.fromRGB(255, 236, 210)
-		lamp.Parent = lampPart
-
+		-- Un maniquí armado con piezas (esferas y cápsulas): el del pasillo y el
+		-- vendedor de la tienda usan el mismo. place(m, marco, studs por unidad).
 		local function lerp3(a, b, k: number)
 			return { a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k }
 		end
@@ -3020,6 +3082,9 @@ end
 				local osc = math.sin(now() * 9) * k
 				return lerp3(counter[1], { 0.27, 0.03, 0.67 }, k), lerp3(counter[2], { 0.29 + osc * 0.06, 0.05, 0.85 }, k)
 			end
+			if m.pose == "brazoArriba" and sx == 1 then
+				return { 0.26, 0.02, 0.68 }, { 0.27, 0.04, 0.87 }
+			end
 			if m.pose == "manos" then
 				return { 0.17 * sx, 0.07, 0.5 }, { 0.022 * sx, 0.15, 0.585 }
 			end
@@ -3028,6 +3093,159 @@ end
 			end
 			return counter[1], counter[2]
 		end
+
+		function newMannequinRig(name: string)
+			local model = Instance.new("Model")
+			model.Name = name
+			local pool = { e = {}, c = {}, b = {} }
+			local used = { e = 0, c = 0, b = 0 }
+
+			local function newPart(): Part
+				local part = Instance.new("Part")
+				part.Anchored = true
+				part.CanCollide = false
+				part.CanQuery = false
+				part.CanTouch = false
+				part.CastShadow = false
+				part.Material = Enum.Material.SmoothPlastic
+				part.TopSurface = Enum.SurfaceType.Smooth
+				part.BottomSurface = Enum.SurfaceType.Smooth
+				part.Parent = model
+				return part
+			end
+			local function ellipsoidPart(): Part
+				used.e += 1
+				local part = pool.e[used.e]
+				if not part then
+					part = newPart()
+					local mesh = Instance.new("SpecialMesh")
+					mesh.MeshType = Enum.MeshType.Sphere
+					mesh.Parent = part
+					pool.e[used.e] = part
+				end
+				return part
+			end
+			local function cylinderPart(): Part
+				used.c += 1
+				local part = pool.c[used.c]
+				if not part then
+					part = newPart()
+					part.Shape = Enum.PartType.Cylinder
+					pool.c[used.c] = part
+				end
+				return part
+			end
+			local function ballPart(): Part
+				used.b += 1
+				local part = pool.b[used.b]
+				if not part then
+					part = newPart()
+					part.Shape = Enum.PartType.Ball
+					pool.b[used.b] = part
+				end
+				return part
+			end
+			-- la cara: una lámina finita delante de la cabeza con el dibujo
+			local facePart = newPart()
+			facePart.Transparency = 1
+			local faceDecal = Instance.new("Decal")
+			faceDecal.Texture = MAN.FACE
+			faceDecal.Face = Enum.NormalId.Front
+			faceDecal.Parent = facePart
+			-- una luz suave delante, para que se note la forma (fibra de vidrio)
+			local lampPart = newPart()
+			lampPart.Transparency = 1
+			lampPart.Size = Vector3.new(0.2, 0.2, 0.2)
+			local lamp = Instance.new("PointLight")
+			lamp.Brightness = 1.2
+			lamp.Range = 9
+			lamp.Color = Color3.fromRGB(255, 236, 210)
+			lamp.Parent = lampPart
+
+			local function place(m, f: CFrame, U: number)
+				used.e, used.c, used.b = 0, 0, 0
+				local function ell(c, r, color: Color3)
+					local part = ellipsoidPart()
+					part.Color = color
+					part.Size = Vector3.new(2 * r[1] * U, 2 * r[3] * U, 2 * r[2] * U)
+					part.CFrame = f * CFrame.new(c[1] * U, c[3] * U, -c[2] * U)
+					part.Transparency = 0
+				end
+				local function cap(a, b, r: number, color: Color3)
+					local pa = f:PointToWorldSpace(Vector3.new(a[1] * U, a[3] * U, -a[2] * U))
+						local pb = f:PointToWorldSpace(Vector3.new(b[1] * U, b[3] * U, -b[2] * U))
+					local axis = pb - pa
+					local len = axis.Magnitude
+					if len > 1e-4 then
+						local dir = axis / len
+						local perp = if math.abs(dir.Y) < 0.9 then dir:Cross(Vector3.yAxis).Unit else dir:Cross(Vector3.xAxis).Unit
+						local part = cylinderPart()
+						part.Color = color
+						part.Size = Vector3.new(len, 2 * r * U, 2 * r * U)
+						part.CFrame = CFrame.fromMatrix((pa + pb) / 2, dir, perp)
+						part.Transparency = 0
+					end
+					for _, q in { pa, pb } do
+						local ball = ballPart()
+						ball.Color = color
+						ball.Size = Vector3.new(2 * r * U, 2 * r * U, 2 * r * U)
+						ball.CFrame = CFrame.new(q)
+						ball.Transparency = 0
+					end
+				end
+				-- pie y caño
+				ell({ 0, 0, 0.012 }, { 0.13, 0.13, 0.012 }, BASE)
+				cap({ 0, 0, 0.02 }, { 0, 0, 0.27 }, 0.017, BASE)
+				-- cuerpo, con el delantal de tela gastado adelante
+				ell({ 0, 0, 0.3 }, { 0.115, 0.075, 0.06 }, SKIN)
+				ell({ 0, 0, 0.41 }, { 0.095, 0.066, 0.085 }, SKIN)
+				ell({ 0, 0, 0.545 }, { 0.135, 0.08, 0.11 }, SKIN)
+				ell({ 0, 0.024, 0.41 }, { 0.088, 0.048, 0.078 }, APRON)
+				ell({ 0, 0.036, 0.53 }, { 0.122, 0.05, 0.07 }, APRON)
+				ell({ -0.03, 0.084, 0.485 }, { 0.03, 0.004, 0.014 }, TAG) -- el nombre escrito a mano
+				cap({ -0.14, 0, 0.622 }, { 0, 0, 0.655 }, 0.034, SKIN)
+				cap({ 0.14, 0, 0.622 }, { 0, 0, 0.655 }, 0.034, SKIN)
+				cap({ 0, 0, 0.64 }, { 0, 0.004, 0.71 }, 0.027, SKIN)
+				-- cabeza (inclinación y giro hacia vos)
+				local t, yaw = m.tilt, m.yaw
+				local hc = { math.sin(t) * 0.085, 0.006, 0.7 + math.cos(t) * 0.085 }
+				ell(hc, { 0.064, 0.072, 0.088 }, SKIN)
+				local jy = 0.014
+				ell(
+					{ hc[1] - 0.04 * math.sin(t) - math.sin(yaw) * jy, hc[2] + math.cos(yaw) * jy, hc[3] - 0.04 * math.cos(t) },
+					{ 0.047, 0.05, 0.05 },
+					SKIN
+				)
+				-- brazos
+				for _, sx in { -1, 1 } do
+					local sh = { 0.15 * sx, 0, 0.62 }
+					local el, hd = arm(m, sx)
+					ell(sh, { 0.04, 0.04, 0.04 }, SKIN)
+					cap(sh, el, 0.029, SKIN)
+					cap(el, hd, 0.024, SKIN)
+					ell(hd, { 0.024, 0.032, 0.02 }, SKIN)
+				end
+				-- la cara: mira hacia (-sin yaw, cos yaw) y se ladea con la cabeza
+				local headCF = f
+					* CFrame.new(hc[1] * U, hc[3] * U, -hc[2] * U)
+					* CFrame.Angles(0, yaw, 0)
+					* CFrame.Angles(0, 0, -t)
+				facePart.Size = Vector3.new(0.128 * U, 0.176 * U, 0.01)
+				-- el frente de la lámina (Front = -Z local) mira hacia adelante del modelo (-Z local = +y del modelo)
+				facePart.CFrame = headCF * CFrame.new(0, 0, -0.07 * U)
+				lampPart.CFrame = f * CFrame.new(0, 0.75 * U, -0.6 * U)
+				-- esconder lo que sobra del pool
+				for kind, list in pool do
+					for i = used[kind] + 1, #list do
+						list[i].Transparency = 1
+					end
+				end
+				model.Parent = workspace
+			end
+			return { model = model, place = place }
+		end
+		local rig = newMannequinRig("Maniqui")
+		local model = rig.model
 
 		local function sideOf(m): number
 			return m.side
@@ -3043,91 +3261,6 @@ end
 			local lean = (if m.side < 0 then 1 else -1) * 0.3 * m.out
 			-- mira hacia -X (hacia el que viene por el pasillo); +x del modelo = -Z
 			return CFrame.new(origin) * CFrame.Angles(lean, 0, 0) * CFrame.fromMatrix(Vector3.zero, Vector3.new(0, 0, -1), Vector3.yAxis)
-		end
-
-		local function toWorld(frameCF: CFrame, p): Vector3
-			return frameCF:PointToWorldSpace(Vector3.new(p[1] * U, p[3] * U, -p[2] * U))
-		end
-
-		local function placeModel(m)
-			used.e, used.c, used.b = 0, 0, 0
-			local f = modelFrame(m)
-			local function ell(c, r, color: Color3)
-				local part = ellipsoidPart()
-				part.Color = color
-				part.Size = Vector3.new(2 * r[1] * U, 2 * r[3] * U, 2 * r[2] * U)
-				part.CFrame = f * CFrame.new(c[1] * U, c[3] * U, -c[2] * U)
-				part.Transparency = 0
-			end
-			local function cap(a, b, r: number, color: Color3)
-				local pa, pb = toWorld(f, a), toWorld(f, b)
-				local axis = pb - pa
-				local len = axis.Magnitude
-				if len > 1e-4 then
-					local dir = axis / len
-					local perp = if math.abs(dir.Y) < 0.9 then dir:Cross(Vector3.yAxis).Unit else dir:Cross(Vector3.xAxis).Unit
-					local part = cylinderPart()
-					part.Color = color
-					part.Size = Vector3.new(len, 2 * r * U, 2 * r * U)
-					part.CFrame = CFrame.fromMatrix((pa + pb) / 2, dir, perp)
-					part.Transparency = 0
-				end
-				for _, q in { pa, pb } do
-					local ball = ballPart()
-					ball.Color = color
-					ball.Size = Vector3.new(2 * r * U, 2 * r * U, 2 * r * U)
-					ball.CFrame = CFrame.new(q)
-					ball.Transparency = 0
-				end
-			end
-			-- pie y caño
-			ell({ 0, 0, 0.012 }, { 0.13, 0.13, 0.012 }, BASE)
-			cap({ 0, 0, 0.02 }, { 0, 0, 0.27 }, 0.017, BASE)
-			-- cuerpo, con el delantal de tela gastado adelante
-			ell({ 0, 0, 0.3 }, { 0.115, 0.075, 0.06 }, SKIN)
-			ell({ 0, 0, 0.41 }, { 0.095, 0.066, 0.085 }, SKIN)
-			ell({ 0, 0, 0.545 }, { 0.135, 0.08, 0.11 }, SKIN)
-			ell({ 0, 0.024, 0.41 }, { 0.088, 0.048, 0.078 }, APRON)
-			ell({ 0, 0.036, 0.53 }, { 0.122, 0.05, 0.07 }, APRON)
-			ell({ -0.03, 0.084, 0.485 }, { 0.03, 0.004, 0.014 }, TAG) -- el nombre escrito a mano
-			cap({ -0.14, 0, 0.622 }, { 0, 0, 0.655 }, 0.034, SKIN)
-			cap({ 0.14, 0, 0.622 }, { 0, 0, 0.655 }, 0.034, SKIN)
-			cap({ 0, 0, 0.64 }, { 0, 0.004, 0.71 }, 0.027, SKIN)
-			-- cabeza (inclinación y giro hacia vos)
-			local t, yaw = m.tilt, m.yaw
-			local hc = { math.sin(t) * 0.085, 0.006, 0.7 + math.cos(t) * 0.085 }
-			ell(hc, { 0.064, 0.072, 0.088 }, SKIN)
-			local jy = 0.014
-			ell(
-				{ hc[1] - 0.04 * math.sin(t) - math.sin(yaw) * jy, hc[2] + math.cos(yaw) * jy, hc[3] - 0.04 * math.cos(t) },
-				{ 0.047, 0.05, 0.05 },
-				SKIN
-			)
-			-- brazos
-			for _, sx in { -1, 1 } do
-				local sh = { 0.15 * sx, 0, 0.62 }
-				local el, hd = arm(m, sx)
-				ell(sh, { 0.04, 0.04, 0.04 }, SKIN)
-				cap(sh, el, 0.029, SKIN)
-				cap(el, hd, 0.024, SKIN)
-				ell(hd, { 0.024, 0.032, 0.02 }, SKIN)
-			end
-			-- la cara: mira hacia (-sin yaw, cos yaw) y se ladea con la cabeza
-			local headCF = f
-				* CFrame.new(hc[1] * U, hc[3] * U, -hc[2] * U)
-				* CFrame.Angles(0, yaw, 0)
-				* CFrame.Angles(0, 0, -t)
-			facePart.Size = Vector3.new(0.128 * U, 0.176 * U, 0.01)
-			-- el frente de la lámina (Front = -Z local) mira hacia adelante del modelo (-Z local = +y del modelo)
-			facePart.CFrame = headCF * CFrame.new(0, 0, -0.07 * U)
-			lampPart.CFrame = f * CFrame.new(0, 0.75 * U, -0.6 * U)
-			-- esconder lo que sobra del pool
-			for kind, list in pool do
-				for i = used[kind] + 1, #list do
-					list[i].Transparency = 1
-				end
-			end
-			model.Parent = workspace
 		end
 
 		-- ── Diálogo (caja abajo, letra por letra) ──
@@ -3180,7 +3313,7 @@ end
 			return if stop then string.sub(text, 1, stop - 1) else text
 		end
 
-		local function creak(volume: number)
+		function creak(volume: number)
 			local list = MAN.SOUNDS.Crujidos
 			playSound(list[math.random(1, #list)], volume, 1)
 		end
@@ -3235,6 +3368,12 @@ end
 			else
 				dialogue = nil
 			end
+		end
+
+		-- Empieza una charla en ese nodo de MANIQUI_TALK (el vendedor de la tienda)
+		function startTalk(node: string)
+			dialogue = { node = node, index = 1, shown = 0, tilt = 0 }
+			applyLine()
 		end
 
 		function chooseDialogue(n: number)
@@ -3471,7 +3610,7 @@ end
 
 		function updateCorrMannequinVisual()
 			if corrMannequin then
-				placeModel(corrMannequin)
+				rig.place(corrMannequin, modelFrame(corrMannequin), U)
 			else
 				model.Parent = nil
 			end
@@ -3981,8 +4120,8 @@ end
 			return true
 		end
 
-		function killPlayer(typeId: string)
-			if shieldSaves(typeId) then
+		function killPlayer(typeId: string, unblockable: boolean?)
+			if not unblockable and shieldSaves(typeId) then
 				return -- el escudo se rompe y la entidad se va herida
 			end
 			signFreeze = nil
@@ -4227,6 +4366,1170 @@ end
 	end -- muerte
 
 	-- ─────────────────────────────────────────────────────────────
+	-- LA PUERTA DEL PASO 1000
+	-- Parado frente a ella (mirando al frente), E la abre: con la llave se abre
+	-- con un crujido, detrás hay luz blanca, todo se pone blanco y aparecés en la
+	-- TIENDA. Sin la llave (o si te quedás 4 s parado sin ella): todo se pone
+	-- tenso, mirás para atrás y el Corredor viene a buscarte. El escudo no salva.
+	-- ─────────────────────────────────────────────────────────────
+	local PUERTA = Config.PUERTA
+	local TIENDA = Config.TIENDA
+	local atShopDoor, openShopDoor, updateDoorDoom, updateTransition, updateDoorVisual, updateDoorOverlay, shop
+	do
+		-- el mapa actualizado marca estas amenazas
+		minimapThreats.list = function()
+			local list = {}
+			if entity and not entity.fading then
+				table.insert(list, { x = entity.cellX + 0.5, y = entity.row + 0.5 })
+			end
+			if watcher then
+				table.insert(list, { x = watcher.cellX + 0.5, y = CY - 0.5 })
+			end
+			if bob and not bob.fading then
+				table.insert(list, { x = state.x - bob.dist, y = CY + 0.5 })
+			end
+			if runner then
+				table.insert(list, { x = runner.x, y = CY + 0.5 })
+			end
+			return list
+		end
+
+		local H = Config.WALL_HEIGHT
+		local R = PUERTA.HOJA_RECT
+		local holeL, holeW = R.x * C, R.w * C -- desde el borde izquierdo de la cara (Z menor)
+		local holeH = R.h * H
+		local holeBottom = H - R.y * H - holeH
+		local doorAnim = 0 -- 0 cerrada, 1 abierta del todo
+		local doorWait = 0
+		local leaf = nil -- la hoja de la columna construida
+
+		-- La celda 'D': un marco fino con la textura de la puerta (con el agujero de
+		-- la hoja), la hoja que gira sobre sus bisagras (lado derecho) y una caja de
+		-- luz blanca detrás.
+		doorHooks.build = function(model: Model, cx: number, cy: number)
+			local x0 = cx * C
+			local z0 = cy * C
+			local T = 0.4 -- grosor del marco
+			local function framePiece(zA: number, zB: number, yA: number, yB: number)
+				local p = makePart(model, Vector3.new(T, yB - yA, zB - zA), Vector3.new(x0 + T / 2, (yA + yB) / 2, z0 + (zA + zB) / 2), Color3.new(1, 1, 1))
+				local t = Instance.new("Texture")
+				t.Texture = PUERTA.CARA
+				t.Face = Enum.NormalId.Left
+				t.StudsPerTileU = C
+				t.StudsPerTileV = H
+				t.OffsetStudsU = zA
+				t.OffsetStudsV = H - yB
+				t.Parent = p
+			end
+			framePiece(0, holeL, 0, H)
+			framePiece(holeL + holeW, C, 0, H)
+			framePiece(holeL, holeL + holeW, holeBottom + holeH, H)
+			if holeBottom > 0.01 then
+				framePiece(holeL, holeL + holeW, 0, holeBottom)
+			end
+			-- caja de luz detrás de la hoja
+			local white = Color3.fromRGB(255, 255, 250)
+			local zc = z0 + holeL + holeW / 2
+			local depth = 3
+			local wide = holeW + 2
+			local function glow(size: Vector3, pos: Vector3)
+				local p = makePart(model, size, pos, white)
+				p.Material = Enum.Material.Neon
+			end
+			glow(Vector3.new(0.2, H, wide), Vector3.new(x0 + T + depth, H / 2, zc))
+			glow(Vector3.new(depth, H, 0.2), Vector3.new(x0 + T + depth / 2, H / 2, zc - wide / 2))
+			glow(Vector3.new(depth, H, 0.2), Vector3.new(x0 + T + depth / 2, H / 2, zc + wide / 2))
+			glow(Vector3.new(depth, 0.2, wide), Vector3.new(x0 + T + depth / 2, -0.1, zc))
+			glow(Vector3.new(depth, 0.2, wide), Vector3.new(x0 + T + depth / 2, H - 0.1, zc))
+			-- el resto de la celda; del otro lado, la puerta cerrada (se ve al mirar atrás)
+			local back = makePart(model, Vector3.new(C - T - depth - 0.4, H, C), Vector3.new(x0 + (C + T + depth + 0.4) / 2, H / 2, z0 + C / 2), Config.COLORS.Pared)
+			local d = Instance.new("Decal")
+			d.Texture = PUERTA.CERRADA
+			d.Face = Enum.NormalId.Right
+			d.Parent = back
+			-- la hoja
+			leaf = makePart(model, Vector3.new(0.12, holeH, holeW), Vector3.zero, Color3.new(1, 1, 1))
+			local ld = Instance.new("Decal")
+			ld.Texture = PUERTA.HOJA
+			ld.Face = Enum.NormalId.Left
+			ld.Parent = leaf
+			local hl = Instance.new("Decal") -- la hoja vista de canto / de atrás
+			hl.Texture = PUERTA.HOJA
+			hl.Face = Enum.NormalId.Right
+			hl.Color3 = Color3.fromRGB(120, 120, 120)
+			hl.Parent = leaf
+			leaf:SetAttribute("Hinge", Vector3.new(x0, holeBottom + holeH / 2, z0 + holeL + holeW))
+		end
+
+		function updateDoorVisual()
+			if not leaf or not leaf.Parent then
+				return
+			end
+			local hinge = leaf:GetAttribute("Hinge")
+			local theta = math.min(1, doorAnim) * PUERTA.OPEN_ANGLE
+			leaf.CFrame = CFrame.new(hinge) * CFrame.Angles(0, -theta, 0) * CFrame.new(0.06, 0, -holeW / 2)
+		end
+
+		function atShopDoor(): boolean
+			return gameMode == "pasillo"
+				and not Corridor.doorPassed
+				and transition == nil
+				and state.move == nil
+				and state.hide == nil
+				and math.floor(state.x) == Config.DOOR_COL - 1
+				and math.abs(state.lookOffset) < 0.1
+		end
+
+		-- ── Final sin llave ──
+		local doomSound = nil
+		local function startDoorDoom()
+			if doorDoom then
+				return
+			end
+			doorDoom = { t = 0, phase = "tension", heard = false }
+			table.clear(heldLookKeys)
+			state.move = nil
+			toast = { text = "開かない。鍵を持っていない。", untilTime = now() + 2.8 }
+			doomSound = Instance.new("Sound")
+			doomSound.SoundId = PUERTA.SOUNDS.Condena
+			doomSound.Volume = 1
+			doomSound.Parent = camera
+			doomSound:Play()
+		end
+
+		local function stopDoomSound()
+			if doomSound then
+				doomSound:Destroy()
+				doomSound = nil
+			end
+		end
+
+		function updateDoorDoom(dt: number)
+			local d = doorDoom
+			if not d then
+				-- si te quedás parado frente a la puerta sin llave, igual empieza
+				if atShopDoor() and not has("llave") then
+					doorWait += dt
+					if doorWait > 4 then
+						startDoorDoom()
+					end
+				else
+					doorWait = 0
+				end
+				return
+			end
+			d.t += dt
+			state.move = nil
+			if d.phase == "tension" then
+				table.clear(heldLookKeys)
+				if not d.heard and d.t > 2.2 then
+					d.heard = true
+					playRunnerStep(14) -- algo atrás tuyo
+				end
+				if d.t >= 3.4 then
+					d.phase = "mira"
+					d.t = 0
+					runner = { x = state.x - 16, passed = false, nextStep = 0, stepIndex = 0 }
+					startRunnerAudio()
+				end
+				return
+			end
+			-- te das vuelta: el Corredor aparece al fondo y se acerca, cada vez más rápido
+			table.clear(heldLookKeys)
+			table.insert(heldLookKeys, Enum.KeyCode.S)
+			local r = runner
+			if not r then
+				return
+			end
+			local speed = if d.t < 1.8 then 1.3 else 1.3 + (d.t - 1.8) * 7
+			r.x += speed * dt
+			local dist = math.abs(state.x - r.x)
+			local t = now()
+			if t >= r.nextStep then
+				playRunnerStep(dist)
+				r.stepIndex += 1
+				r.nextStep = t + (if d.t < 1.8 then 0.42 else 0.24)
+			end
+			updateRunnerAudio(dist)
+			if r.x >= state.x - 0.7 then
+				stopDoomSound()
+				doorDoom = nil
+				table.clear(heldLookKeys)
+				killPlayer("corredor", true) -- (el escudo no salva acá)
+			end
+		end
+
+		function openShopDoor(): boolean
+			if not atShopDoor() then
+				return false
+			end
+			if doorDoom then
+				return true
+			end
+			local k = table.find(inventory, "llave")
+			if not k then
+				startDoorDoom() -- sin llave
+				return true
+			end
+			table.remove(inventory, k)
+			keyState.used = true
+			toast = { text = "鍵を使った", untilTime = now() + 2.5 }
+			playSound(PUERTA.SOUNDS.Cerradura, 1, 1)
+			transition = { kind = "entrar", phase = "puerta", t = 0 }
+			table.clear(heldLookKeys)
+			playSfx("entidadCrujido", nil, 1.4)
+			playSound(PUERTA.SOUNDS.Luz, 1, 1)
+			return true
+		end
+
+		-- ── Transición blanca ──
+		-- entrar: puerta (1,3 s abriéndose) -> blanco (0,9 s) -> [tienda] -> aclarar (1,1 s)
+		-- salir:  blanco (1,2 s) -> [pasillo] -> aclarar (1,1 s)
+		function updateTransition(dt: number)
+			local tr = transition
+			if not tr then
+				return
+			end
+			tr.t += dt
+			if tr.phase == "puerta" then
+				doorAnim = math.min(1, tr.t / 1.3)
+				if tr.t >= 1.3 then
+					tr.phase = "blanco"
+					tr.t = 0
+				end
+			elseif tr.phase == "blanco" then
+				local dur = if tr.kind == "entrar" then 0.9 else 1.2
+				if tr.t >= dur then
+					if tr.kind == "entrar" then
+						shop.enter()
+					else
+						shop.leave()
+						doorAnim = 0 -- la puerta queda cerrada detrás
+					end
+					tr.phase = "aclarar"
+					tr.t = 0
+				end
+			elseif tr.phase == "aclarar" then
+				if tr.t >= 1.1 then
+					transition = nil
+				end
+			end
+		end
+
+		-- ── Pantalla: luz de la puerta, blanco y el final sin llave ──
+		local g = screenGui("Puerta", 16)
+		local v = frame(g, BLACK, 1)
+		v.ClipsDescendants = true
+		local doomDark = frame(v, BLACK, 1) -- la luz falla
+		doomDark.Size = UDim2.fromScale(1, 1)
+		local doomRed = Instance.new("ImageLabel")
+		doomRed.BackgroundTransparency = 1
+		doomRed.Image = Config.IMAGES.Vineta
+		doomRed.ImageColor3 = Color3.fromRGB(110, 0, 0)
+		doomRed.Size = UDim2.fromScale(1, 1)
+		doomRed.Parent = v
+		local doomLines = {}
+		for i = 1, 8 do
+			local l = frame(v, Color3.new(1, 1, 1), 1)
+			l.Size = UDim2.new(1, 0, 0, 1)
+			doomLines[i] = l
+		end
+		local doomText = label(v, "鍵なしで来るべきではなかった", 30)
+		doomText.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		doomText.TextColor3 = Color3.fromRGB(190, 15, 15)
+		doomText.TextStrokeTransparency = 1
+		doomText.AnchorPoint = Vector2.new(0.5, 0.5)
+		local glowImg = Instance.new("ImageLabel")
+		glowImg.BackgroundTransparency = 1
+		glowImg.Image = Config.IMAGES.Brillo
+		glowImg.ImageColor3 = Color3.fromRGB(255, 255, 250)
+		glowImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		glowImg.Position = UDim2.fromScale(0.5, 0.5)
+		glowImg.Parent = v
+		local whiteOut = frame(v, Color3.new(1, 1, 1), 1)
+		whiteOut.Size = UDim2.fromScale(1, 1)
+
+		local function whiteness(): number
+			local tr = transition
+			if not tr then
+				return 0
+			end
+			if tr.phase == "puerta" then
+				return math.max(0, (tr.t - 0.8) / 0.5) * 0.35
+			end
+			if tr.phase == "blanco" then
+				return math.min(1, 0.35 + tr.t / (if tr.kind == "entrar" then 0.9 else 1.2))
+			end
+			return math.max(0, 1 - tr.t / 1.1)
+		end
+
+		local function updateOverlay()
+			v.Position = view.Position
+			v.Size = view.Size
+			local d = doorDoom
+			local tr = transition
+			g.Enabled = d ~= nil or tr ~= nil
+			if not g.Enabled then
+				return
+			end
+			-- final sin llave
+			doomDark.Visible = false
+			doomRed.Visible = d ~= nil
+			doomText.Visible = false
+			for _, l in doomLines do
+				l.Visible = false
+			end
+			if d then
+				local k = if d.phase == "tension" then math.min(1, d.t / 3.4) else 1
+				if math.random() < 0.08 + k * 0.12 then
+					doomDark.Visible = true
+					doomDark.BackgroundTransparency = 1 - (0.5 + math.random() * 0.4)
+				end
+				doomRed.ImageTransparency = 1 - (0.3 + k * 0.4)
+				local amount = 0.08 + k * 0.12
+				for _, l in doomLines do
+					if math.random() < amount * 4 then
+						l.Visible = true
+						l.Position = UDim2.fromOffset(0, math.random() * viewH)
+						l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 2)
+						l.BackgroundTransparency = 1 - math.random() * 0.5
+					end
+				end
+				if d.phase == "tension" and d.t > 1.2 then
+					doomText.Visible = true
+					doomText.TextSize = math.round(viewH * 0.07)
+					doomText.TextTransparency = 1 - (if math.random() < 0.15 then 0.3 else 0.9)
+					doomText.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 6, viewH * 0.3)
+				end
+			end
+			-- luz que sale de la puerta mientras se abre
+			local entering = tr ~= nil and (tr.phase == "puerta" or (tr.phase == "blanco" and tr.kind == "entrar"))
+			glowImg.Visible = entering
+			if entering then
+				local r = math.max(viewW, viewH) * 1.2
+				glowImg.Size = UDim2.fromOffset(r, r)
+				glowImg.ImageTransparency = 1 - 0.5 * doorAnim
+			end
+			whiteOut.BackgroundTransparency = 1 - whiteness()
+		end
+
+		-- ─────────────────────────────────────────────────────────────
+		-- LA TIENDA (un lugar de descanso)
+		-- Se arma la primera vez que entrás, lejos del pasillo. Te movés libre con
+		-- WASD (W/S avanzar y retroceder, A/D girar), no aparecen entidades y tenés
+		-- 3 minutos. Hay artículos para agarrar con E sobre cajones de madera, un
+		-- vendedor (un maniquí detrás del mostrador) que te habla, un reloj de LED
+		-- y la puerta "EXIT" para salir antes. Al terminar el tiempo, una transición
+		-- blanca te devuelve al pasillo, del otro lado de la puerta.
+		-- ─────────────────────────────────────────────────────────────
+		shop = (function()
+			local ShopData = require(Shared:WaitForChild("ShopData"))
+			local MAP = TIENDA.MAP
+			local O = TIENDA.ORIGIN
+			local TEX = TIENDA.TEXTURES
+			local folder = nil
+			local displays = {} -- { stock, obj, model, owned, sprite, decal }
+			local timeLeft = 0
+			local intro = nil -- { shot, shotT, chimed, greeted }
+			local walkTime, stepTimer = 0, 0
+			local light = { level = 1, flickerUntil = 0 }
+			local vendor = { pose = "apoyado", wave = 0, tilt = 0, yaw = 0, unseen = 0, lastJerk = 0 }
+			local vendorRig = nil
+			local talkedOnce = false
+			local music = nil -- { nextChord, index }
+			local POSES = { "apoyado", "ladeado", "brazoArriba", "manos", "silencio" }
+
+			local function tileAt(cx: number, cy: number): string
+				local row = MAP[cy + 1]
+				if not row or cx < 0 or cx >= #row then
+					return "#"
+				end
+				return string.sub(row, cx + 1, cx + 1)
+			end
+
+			local function textureFor(cx: number, cy: number): string
+				local tile = tileAt(cx, cy)
+				if tile == "X" then
+					return TEX.backDoor
+				elseif tile == "E" then
+					return TEX.exitDoor
+				end
+				local r = Corridor.hash(cx * 7 + cy * 13, 21)
+				if r < 0.3 then
+					return TEX.tiles
+				elseif r < 0.48 then
+					return TEX.tilesDamaged
+				elseif r < 0.66 then
+					return TEX.concrete
+				elseif r < 0.82 then
+					return TEX.concreteConduit
+				end
+				return TEX.concretePoster
+			end
+
+			-- ── Piezas de los objetos (ShopData: exportado de la web) ──
+			local function objPart(parent: Instance, color, size: Vector3, cf: CFrame): Part
+				local p = makePart(parent, Vector3.new(math.max(0.02, size.X), math.max(0.02, size.Y), math.max(0.02, size.Z)), Vector3.zero, Color3.fromRGB(color[1], color[2], color[3]))
+				p.CFrame = cf
+				return p
+			end
+
+			local function buildParts(parent: Instance, obj, parts)
+				local k = H * (obj.scale or 1)
+				local a = (obj.turn or 0) * math.pi / 2
+				local co, si = math.round(math.cos(a)), math.round(math.sin(a))
+				local function W(lx: number, ly: number, lz: number): Vector3
+					return O + Vector3.new(obj.x * C + (lx * co - ly * si) * k, lz * k, obj.y * C + (lx * si + ly * co) * k)
+				end
+				for _, p in parts do
+					if p.k == "b" then
+						local pa, pb = W(p.lo[1], p.lo[2], p.lo[3]), W(p.hi[1], p.hi[2], p.hi[3])
+						local lo = pa:Min(pb)
+						local hi = pa:Max(pb)
+						local size = hi - lo
+						if p.open then
+							-- cajón abierto arriba: fondo y cuatro paredes finitas
+							local t = 0.08
+							objPart(parent, p.col, Vector3.new(size.X, t, size.Z), CFrame.new(lo + Vector3.new(size.X / 2, t / 2, size.Z / 2)))
+							objPart(parent, p.col, Vector3.new(t, size.Y, size.Z), CFrame.new(lo + Vector3.new(t / 2, size.Y / 2, size.Z / 2)))
+							objPart(parent, p.col, Vector3.new(t, size.Y, size.Z), CFrame.new(lo + Vector3.new(size.X - t / 2, size.Y / 2, size.Z / 2)))
+							objPart(parent, p.col, Vector3.new(size.X, size.Y, t), CFrame.new(lo + Vector3.new(size.X / 2, size.Y / 2, t / 2)))
+							objPart(parent, p.col, Vector3.new(size.X, size.Y, t), CFrame.new(lo + Vector3.new(size.X / 2, size.Y / 2, size.Z - t / 2)))
+						else
+							local part = objPart(parent, p.col, size, CFrame.new((lo + hi) / 2))
+							if p.m == "glass" then
+								part.Transparency = 0.55
+							end
+							if p.decal and TIENDA.ETIQUETAS[p.decal] then
+								-- la etiqueta va en las caras grandes (el eje más finito)
+								local faces
+								if size.X <= size.Y and size.X <= size.Z then
+									faces = { Enum.NormalId.Left, Enum.NormalId.Right }
+								elseif size.Z <= size.Y then
+									faces = { Enum.NormalId.Front, Enum.NormalId.Back }
+								else
+									faces = { Enum.NormalId.Top, Enum.NormalId.Bottom }
+								end
+								for _, face in faces do
+									local d = Instance.new("Decal")
+									d.Texture = TIENDA.ETIQUETAS[p.decal]
+									d.Face = face
+									d.Parent = part
+								end
+							end
+						end
+					elseif p.k == "e" then
+						local rx = math.abs(co * p.r[1]) + math.abs(si * p.r[2])
+						local rz = math.abs(si * p.r[1]) + math.abs(co * p.r[2])
+						local part = objPart(parent, p.col, Vector3.new(2 * rx * k, 2 * p.r[3] * k, 2 * rz * k), CFrame.new(W(p.c[1], p.c[2], p.c[3])))
+						local mesh = Instance.new("SpecialMesh")
+						mesh.MeshType = Enum.MeshType.Sphere
+						mesh.Parent = part
+					elseif p.k == "c" then
+						local pa, pb = W(p.a[1], p.a[2], p.a[3]), W(p.b[1], p.b[2], p.b[3])
+						local r = p.r * k
+						local axis = pb - pa
+						local len = axis.Magnitude
+						if len > 1e-4 then
+							local dir = axis / len
+							local perp = if math.abs(dir.Y) < 0.9 then dir:Cross(Vector3.yAxis).Unit else dir:Cross(Vector3.xAxis).Unit
+							local cyl = objPart(parent, p.col, Vector3.new(len, 2 * r, 2 * r), CFrame.fromMatrix((pa + pb) / 2, dir, perp))
+							cyl.Shape = Enum.PartType.Cylinder
+						end
+						for _, q in { pa, pb } do
+							local ball = objPart(parent, p.col, Vector3.new(2 * r, 2 * r, 2 * r), CFrame.new(q))
+							ball.Shape = Enum.PartType.Ball
+						end
+					elseif p.k == "v" then
+						local len = (p.z1 - p.z0) * k
+						local cyl = objPart(parent, p.col, Vector3.new(len, 2 * p.r * k, 2 * p.r * k), CFrame.new(W(p.cx, p.cy, (p.z0 + p.z1) / 2)) * CFrame.Angles(0, 0, math.pi / 2))
+						cyl.Shape = Enum.PartType.Cylinder
+					end
+				end
+			end
+
+			-- huellas en el piso (en casillas), para chocar
+			local blockers = {}
+			local function addBoxes(obj, boxes)
+				local k = 0.4 * (obj.scale or 1) -- casillas por unidad del modelo
+				local a = (obj.turn or 0) * math.pi / 2
+				local co, si = math.round(math.cos(a)), math.round(math.sin(a))
+				for _, b in boxes do
+					local x1 = obj.x + (b[1] * co - b[2] * si) * k
+					local y1 = obj.y + (b[1] * si + b[2] * co) * k
+					local x2 = obj.x + (b[3] * co - b[4] * si) * k
+					local y2 = obj.y + (b[3] * si + b[4] * co) * k
+					table.insert(blockers, { math.min(x1, x2), math.min(y1, y2), math.max(x1, x2), math.max(y1, y2) })
+				end
+			end
+
+			local function rebuildDisplay(d)
+				if d.model then
+					d.model:Destroy()
+				end
+				d.owned = has(d.obj.type)
+				d.model = Instance.new("Model")
+				d.model.Name = "Cajon_" .. d.obj.type
+				buildParts(d.model, d.obj, if d.owned then d.obj.partsOwned else d.obj.parts)
+				d.model.Parent = folder
+			end
+
+			local function build()
+				folder = Instance.new("Folder")
+				folder.Name = "Tienda"
+				local room = Instance.new("Model")
+				room.Name = "Salon"
+				room.Parent = folder
+				local faces = {
+					{ Enum.NormalId.Back, 0, 1 },
+					{ Enum.NormalId.Front, 0, -1 },
+					{ Enum.NormalId.Right, 1, 0 },
+					{ Enum.NormalId.Left, -1, 0 },
+				}
+				for cy = 0, #MAP - 1 do
+					for cx = 0, #MAP[1] - 1 do
+						local center = O + Vector3.new((cx + 0.5) * C, 0, (cy + 0.5) * C)
+						if tileAt(cx, cy) == "." then
+							local floor = makePart(room, Vector3.new(C, 1, C), center + Vector3.new(0, -0.5, 0), Color3.new(1, 1, 1))
+							local ft = Instance.new("Texture")
+							ft.Texture = TEX.piso
+							ft.Face = Enum.NormalId.Top
+							ft.StudsPerTileU = C
+							ft.StudsPerTileV = C
+							ft.Parent = floor
+							local ceil = makePart(room, Vector3.new(C, 1, C), center + Vector3.new(0, H + 0.5, 0), Color3.new(1, 1, 1))
+							local cd = Instance.new("Decal")
+							cd.Texture = TEX.techo
+							cd.Face = Enum.NormalId.Bottom
+							cd.Parent = ceil
+						else
+							local wall = nil
+							for _, f in faces do
+								if tileAt(cx + f[2], cy + f[3]) == "." then
+									if not wall then
+										wall = makePart(room, Vector3.new(C, H, C), center + Vector3.new(0, H / 2, 0), Color3.new(1, 1, 1))
+									end
+									local d = Instance.new("Decal")
+									d.Texture = textureFor(cx, cy)
+									d.Face = f[1]
+									d.Parent = wall
+								end
+							end
+						end
+					end
+				end
+				-- objetos: góndolas y cajones con artículos
+				local objects = Instance.new("Model")
+				objects.Name = "Objetos"
+				objects.Parent = folder
+				for _, obj in ShopData.tienda do
+					addBoxes(obj, obj.boxes)
+					if obj.type then
+						local def = Config.ITEMS[obj.type]
+						local w = 0.42 * H
+						local h = w * def.aspect
+						local sprite = Instance.new("Part")
+						sprite.Anchored = true
+						sprite.CanCollide = false
+						sprite.CanQuery = false
+						sprite.CanTouch = false
+						sprite.CastShadow = false
+						sprite.Transparency = 1
+						sprite.Size = Vector3.new(w, h, 0.05)
+						sprite.Position = O + Vector3.new(obj.x * C, 0.29 * H + h / 2, obj.y * C)
+						sprite.Parent = folder
+						local decal = Instance.new("Decal")
+						decal.Texture = Config.IMAGES[def.image]
+						decal.Face = Enum.NormalId.Front
+						decal.Parent = sprite
+						local d = { obj = obj, sprite = sprite, decal = decal }
+						rebuildDisplay(d)
+						table.insert(displays, d)
+					else
+						buildParts(objects, obj, obj.parts)
+					end
+				end
+				-- el mostrador del vendedor y el vendedor
+				local V = ShopData.vendedor
+				addBoxes(V, V.boxes)
+				buildParts(objects, V, V.mostrador)
+				vendorRig = newMannequinRig("Vendedor")
+				vendorRig.model.Parent = folder
+			end
+
+			-- ── Luz de tubo: verdosa, titila a veces; viñeta suave ──
+			local tint = Instance.new("ColorCorrectionEffect")
+			tint.Name = "LuzTienda"
+			tint.TintColor = Color3.fromRGB(232, 238, 214)
+			tint.Enabled = false
+			tint.Parent = Lighting
+			local ag = screenGui("Tienda", 2)
+			ag.Enabled = false
+			local av = frame(ag, BLACK, 1)
+			local dim = frame(av, BLACK, 1)
+			dim.Size = UDim2.fromScale(1, 1)
+			local vig = Instance.new("ImageLabel")
+			vig.BackgroundTransparency = 1
+			vig.Image = Config.IMAGES.Vineta
+			vig.ImageColor3 = BLACK
+			vig.ImageTransparency = 0.55
+			vig.Size = UDim2.fromScale(1, 1)
+			vig.Parent = av
+			-- reloj de LED rojo (arriba al centro) con el tiempo de descanso
+			local clockBox = frame(av, Color3.fromRGB(13, 11, 10), 0)
+			clockBox.AnchorPoint = Vector2.new(0.5, 0)
+			clockBox.Position = UDim2.new(0.5, 0, 0, 14)
+			clockBox.Size = UDim2.fromOffset(148, 50)
+			local cs = Instance.new("UIStroke")
+			cs.Color = Color3.fromRGB(43, 38, 34)
+			cs.Thickness = 3
+			cs.Parent = clockBox
+			local ledFont = Font.new("rbxasset://fonts/families/Inconsolata.json", Enum.FontWeight.Bold)
+			local function led(text: string, color: Color3, transparency: number): TextLabel
+				local l = Instance.new("TextLabel")
+				l.BackgroundTransparency = 1
+				l.Size = UDim2.fromScale(1, 1)
+				l.FontFace = ledFont
+				l.TextSize = 38
+				l.Text = text
+				l.TextColor3 = color
+				l.TextTransparency = transparency
+				l.Parent = clockBox
+				return l
+			end
+			led("88:88", Color3.fromRGB(255, 40, 30), 0.82) -- segmentos apagados
+			local ledGlow = led("", Color3.fromRGB(255, 40, 30), 0.6)
+			ledGlow.TextStrokeColor3 = Color3.fromRGB(255, 40, 30)
+			ledGlow.TextStrokeTransparency = 0.5
+			local ledText = led("", Color3.fromRGB(255, 42, 30), 0)
+			local rest = label(av, "休憩", 11)
+			rest.AnchorPoint = Vector2.new(0.5, 0)
+			rest.Position = UDim2.new(0.5, 0, 0, 70)
+			rest.TextColor3 = Color3.fromRGB(230, 220, 200)
+			rest.TextTransparency = 0.45
+			rest.TextStrokeTransparency = 1
+			-- barras de cine de la cinemática
+			local barTop = frame(av, BLACK, 0)
+			local barBottom = frame(av, BLACK, 0)
+			local introDark = frame(av, BLACK, 1)
+			introDark.Size = UDim2.fromScale(1, 1)
+			local skip = label(av, "Space  スキップ", 14)
+			skip.AnchorPoint = Vector2.new(1, 0.5)
+			skip.TextColor3 = Color3.fromRGB(230, 220, 200)
+			skip.TextTransparency = 0.45
+			skip.TextStrokeTransparency = 1
+
+			-- ── Música tranquila: un acorde cada 4 segundos ──
+			local function updateMusic()
+				if not music or now() < music.nextChord then
+					return
+				end
+				local list = TIENDA.ACORDES
+				playSound(list[(music.index % #list) + 1], TIENDA.ACORDE_VOLUME * music.fade, 1)
+				music.index += 1
+				music.nextChord = now() + 4
+				music.fade = 1
+			end
+
+			local function lookingAt(tx: number, ty: number, maxDist: number, maxAngle: number): boolean
+				local dx, dy = tx - state.x, ty - state.y
+				if math.sqrt(dx * dx + dy * dy) > maxDist then
+					return false
+				end
+				local diff = math.atan2(dy, dx) - state.angle
+				diff = math.atan2(math.sin(diff), math.cos(diff))
+				return math.abs(diff) < maxAngle
+			end
+
+			local function busy(): boolean
+				return transition ~= nil or intro ~= nil or dialogue ~= nil
+			end
+
+			local function exitInView(): boolean
+				return not busy() and lookingAt(TIENDA.EXIT.x, TIENDA.EXIT.y, 1.4, 0.6)
+			end
+
+			local function vendorInView(): boolean
+				return not busy() and lookingAt(TIENDA.VENDOR.x, TIENDA.VENDOR.y, 1.9, 0.5)
+			end
+
+			local function displayInView()
+				if busy() then
+					return nil
+				end
+				local best, bestDist = nil, math.huge
+				for _, d in displays do
+					local dist = math.sqrt((d.obj.x - state.x) ^ 2 + (d.obj.y - state.y) ^ 2)
+					if dist <= 1.5 and dist < bestDist and lookingAt(d.obj.x, d.obj.y, 1.5, 0.5) then
+						best, bestDist = d, dist
+					end
+				end
+				return best
+			end
+
+			local function blocked(x: number, y: number): boolean
+				local r = TIENDA.PLAYER_RADIUS
+				for _, c in { { -r, -r }, { r, -r }, { -r, r }, { r, r } } do
+					if tileAt(math.floor(x + c[1]), math.floor(y + c[2])) ~= "." then
+						return true
+					end
+				end
+				for _, b in blockers do
+					if x > b[1] - r and x < b[3] + r and y > b[2] - r and y < b[4] + r then
+						return true
+					end
+				end
+				return false
+			end
+
+			local function silenceDanger()
+				stopBobAudio()
+				bob = nil
+				destroyEntityAudio()
+				entity = nil
+				stopWatcherAudio()
+				watcher = nil
+				stopRunnerAudio()
+				runner = nil
+				stopKidAudio()
+				kid = nil
+				stopHallucination()
+				stopAsaltador()
+				removeCorrMannequin()
+				stopSign()
+				signFreeze = nil
+				state.hide = nil
+			end
+
+			local api = {}
+
+			function api.enter()
+				silenceDanger()
+				if not folder then
+					build()
+				end
+				for _, d in displays do
+					if d.owned ~= has(d.obj.type) then
+						rebuildDisplay(d)
+					end
+				end
+				folder.Parent = workspace
+				world.Parent = nil -- el pasillo no se ve desde acá
+				itemsFolder.Parent = nil
+				gameMode = "tienda"
+				dialogue = nil
+				state.x = TIENDA.START.x
+				state.y = TIENDA.START.y
+				state.angle = TIENDA.START.angle
+				state.lookOffset = 0
+				state.lookTarget = 0
+				state.move = nil
+				state.bob = 0
+				table.clear(heldLookKeys)
+				mapVisible = false
+				timeLeft = TIENDA.REST_SECONDS
+				music = { nextChord = now() + 0.5, index = 0, fade = 0.5 }
+				intro = { shot = 1, shotT = 0, chimed = false, greeted = false }
+				toast = nil
+				vendor.pose = "apoyado"
+			end
+
+			function api.leave()
+				music = nil
+				if vendorRig then
+					vendorRig.model.Parent = nil
+				end
+				intro = nil
+				dialogue = nil
+				gameMode = "pasillo"
+				if folder then
+					folder.Parent = nil
+				end
+				world.Parent = workspace
+				itemsFolder.Parent = workspace
+				-- la puerta queda cerrada detrás y el pasillo sigue
+				Corridor.doorPassed = true
+				for cx, model in columns do
+					model:Destroy()
+					columns[cx] = nil
+				end
+				state.x = Config.DOOR_COL + 1.5
+				state.y = CY + 0.5
+				state.angle = 0
+				state.lookOffset = 0
+				state.lookTarget = 0
+				state.move = nil
+				state.bob = 0
+				table.clear(heldLookKeys)
+				updateWorld()
+				updateItemSpawns()
+				-- que las amenazas tarden un poco en volver
+				local t = now()
+				nextEntityAt = math.max(nextEntityAt, t + 12)
+				nextWatcherAt = math.max(nextWatcherAt, t + 20)
+				nextBobAt = math.max(nextBobAt, t + 20)
+				nextRunnerAt = math.max(nextRunnerAt, t + 40)
+			end
+
+			-- salir antes de que termine el descanso
+			local function leaveEarly(): boolean
+				if not exitInView() then
+					return false
+				end
+				transition = { kind = "salir", phase = "blanco", t = 0 }
+				playSfx("entidadCrujido", nil, 1.2)
+				playSound(PUERTA.SOUNDS.Luz, 1, 1)
+				return true
+			end
+
+			local function startVendorTalk()
+				local TALK = Config.MANIQUI_TALK
+				local node = "saludo"
+				if has("llaveStaff") then
+					local list = Config.VENDOR_SMALLTALK
+					TALK.charla = { lines = { list[math.random(1, #list)] } }
+					node = "charla"
+				elseif talkedOnce then
+					node = "saludoOtra"
+				end
+				talkedOnce = true
+				vendor.pose = "apoyado"
+				startTalk(node)
+			end
+
+			-- E en la tienda
+			function api.interact()
+				if busy() then
+					return
+				end
+				if leaveEarly() then
+					return
+				end
+				if vendorInView() then
+					startVendorTalk()
+					return
+				end
+				local d = displayInView()
+				if not d then
+					return
+				end
+				local def = Config.ITEMS[d.obj.type]
+				if has(d.obj.type) then
+					toast = { text = def.name .. "はもう持っている", untilTime = now() + 2 }
+					return
+				end
+				table.insert(inventory, d.obj.type)
+				-- si ese objeto estaba esperando en el pasillo, deja de aparecer
+				for _, it in items do
+					if it.type == d.obj.type then
+						it.picked = true
+					end
+				end
+				playPickupSound(d.obj.type)
+				local hint = if def.hint then "（" .. def.hint .. "）" else ""
+				toast = { text = def.name .. "を手に入れた" .. hint, untilTime = now() + 3 }
+				rebuildDisplay(d)
+			end
+
+			function api.skipIntro()
+				if intro then
+					intro = nil
+					state.x = TIENDA.START.x
+					state.y = TIENDA.START.y
+					state.angle = TIENDA.START.angle
+					state.bob = 0
+					toast = nil
+				end
+			end
+
+			local function smooth(k: number): number
+				return k * k * (3 - 2 * k)
+			end
+
+			local function applyIntroCamera()
+				local s = TIENDA.INTRO[intro.shot]
+				local k = smooth(math.min(1, intro.shotT / s.dur))
+				if s.orbit then
+					local o = s.orbit
+					local a = o.a0 + (o.a1 - o.a0) * k
+					state.x = o.x + math.cos(a) * o.r
+					state.y = o.y + math.sin(a) * o.r
+					state.angle = math.atan2(o.y - state.y, o.x - state.x)
+				else
+					state.x = s.from[1] + (s.to[1] - s.from[1]) * k
+					state.y = s.from[2] + (s.to[2] - s.from[2]) * k
+					state.angle = if s.look
+						then math.atan2(s.look[2] - state.y, s.look[1] - state.x)
+						else s.from[3] + (s.to[3] - s.from[3]) * k
+				end
+				state.bob = 0
+			end
+
+			local function updateIntro(dt: number)
+				intro.shotT += dt
+				local last = intro.shot == #TIENDA.INTRO
+				if last and not intro.chimed and intro.shotT > 0.3 then
+					intro.chimed = true
+					playSound(Config.MANIQUI.SOUNDS.Campana, 1, 1)
+				end
+				if last and not intro.greeted and intro.shotT > 1.1 then
+					intro.greeted = true
+					toast = { text = "いらっしゃいませ :)", untilTime = now() + 2.8 }
+				end
+				if intro.shotT >= TIENDA.INTRO[intro.shot].dur then
+					if last then
+						api.skipIntro()
+						return
+					end
+					intro.shot += 1
+					intro.shotT = 0
+				end
+				applyIntroCamera()
+			end
+
+			-- el vendedor te sigue con la cabeza; y cuando no lo mirás, cambia de pose
+			local function vendorOnScreen(): boolean
+				local p = O + Vector3.new(TIENDA.VENDOR.x * C, 2.4, TIENDA.VENDOR.y * C)
+				local sp = camera:WorldToViewportPoint(p)
+				local vp = camera.ViewportSize
+				return sp.Z > 2 and sp.X > -vp.X * 0.1 and sp.X < vp.X * 1.1
+			end
+
+			local function updateVendor(dt: number)
+				local vs = vendor
+				vs.wave = 0
+				local target = math.clamp(math.atan2(-(state.y - TIENDA.VENDOR.y), state.x - TIENDA.VENDOR.x), -1.35, 1.35)
+				vs.yaw += (target - vs.yaw) * math.min(1, dt * 1.6)
+				local tilt = if vs.pose == "ladeado" then 0.44 else 0
+				if dialogue then
+					tilt = dialogue.tilt
+					if dialogue.tilt ~= vs.lastJerk then
+						vs.lastJerk = dialogue.tilt
+						vs.tilt = dialogue.tilt -- la cabeza se ladea de golpe
+					end
+				end
+				if intro and intro.shot == #TIENDA.INTRO then
+					local raise = math.clamp((intro.shotT - 0.6) / 0.5, 0, 1)
+					vs.wave = raise
+					tilt = raise * 0.18
+				end
+				vs.tilt += (tilt - vs.tilt) * math.min(1, dt * 6)
+				if intro or dialogue then
+					vs.unseen = 0
+					return
+				end
+				if vendorOnScreen() then
+					vs.unseen = 0
+				else
+					vs.unseen += dt
+					if vs.unseen > 2.5 then
+						vs.unseen = -4 - math.random() * 6 -- no cambia todo el tiempo
+						if math.random() < 0.7 then
+							local options = {}
+							for _, p in POSES do
+								if p ~= vs.pose then
+									table.insert(options, p)
+								end
+							end
+							vs.pose = options[math.random(1, #options)]
+							vs.yaw = target -- cuando volvés a mirar, ya te está mirando
+							local dist = math.sqrt((state.x - TIENDA.VENDOR.x) ^ 2 + (state.y - TIENDA.VENDOR.y) ^ 2)
+							creak(math.max(0.15, 1 - dist / 9))
+						end
+					end
+				end
+			end
+
+			function api.update(dt: number)
+				-- tubos fluorescentes: a veces titilan
+				local t = now()
+				if t < light.flickerUntil then
+					light.level = if math.random() < 0.5 then 0.55 + math.random() * 0.2 else 1
+				else
+					light.level = 1
+					if math.random() < 1 - (1 - 0.004) ^ (dt * 60) then
+						light.flickerUntil = t + (80 + math.random() * 300) / 1000
+					end
+				end
+				updateMusic()
+				updateVendor(dt)
+				if intro then
+					updateIntro(dt)
+					return -- durante la cinemática no te movés ni corre el reloj
+				end
+				if not transition then
+					timeLeft -= dt
+					if timeLeft <= 0 then
+						timeLeft = 0
+						transition = { kind = "salir", phase = "blanco", t = 0 }
+						playSound(PUERTA.SOUNDS.Luz, 1, 1)
+					end
+				end
+				if transition then
+					return
+				end
+				if dialogue then
+					-- la cámara gira hacia el maniquí
+					local target = math.atan2(TIENDA.VENDOR.y - state.y, TIENDA.VENDOR.x - state.x)
+					local diff = target - state.angle
+					diff = math.atan2(math.sin(diff), math.cos(diff))
+					state.angle += diff * math.min(1, dt * 4)
+					return
+				end
+				local turn = 0
+				if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+					turn -= 1
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+					turn += 1
+				end
+				state.angle += turn * TIENDA.TURN_SPEED * dt
+				local move = 0
+				if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+					move += 1
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+					move -= 1
+				end
+				if move ~= 0 then
+					local dx = math.cos(state.angle) * TIENDA.MOVE_SPEED * move * dt
+					local dy = math.sin(state.angle) * TIENDA.MOVE_SPEED * move * dt
+					-- deslizar contra las paredes: cada eje por separado
+					if not blocked(state.x + dx, state.y) then
+						state.x += dx
+					end
+					if not blocked(state.x, state.y + dy) then
+						state.y += dy
+					end
+					walkTime += dt
+					state.bob = math.sin(walkTime * 9) * Config.BOB_HEIGHT * 0.5
+					stepTimer -= dt
+					if stepTimer <= 0 then
+						playFootstep()
+						stepTimer = 0.42
+					end
+				else
+					state.bob *= 0.85
+					stepTimer = 0
+				end
+			end
+
+			function api.camera()
+				camera.CameraType = Enum.CameraType.Scriptable
+				camera.FieldOfViewMode = Enum.FieldOfViewMode.Vertical
+				local pos = O + Vector3.new(state.x * C, Config.EYE_HEIGHT + state.bob, state.y * C)
+				local yaw = state.angle
+				camera.CFrame = CFrame.lookAt(pos, pos + Vector3.new(math.cos(yaw), 0, math.sin(yaw)))
+			end
+
+			function api.visual()
+				local inShop = gameMode == "tienda"
+				tint.Enabled = inShop
+				ag.Enabled = inShop
+				if not inShop then
+					return
+				end
+				Lighting.FogEnd = 100000
+				av.Position = view.Position
+				av.Size = view.Size
+				dim.BackgroundTransparency = 1 - (1 - light.level) * 0.7
+				-- el vendedor
+				if vendorRig then
+					local origin = O + Vector3.new(TIENDA.VENDOR.x * C, 0, TIENDA.VENDOR.y * C)
+					-- adelante del modelo (+y) = +X del mundo
+					local f = CFrame.fromMatrix(origin, Vector3.new(0, 0, 1), Vector3.yAxis, Vector3.new(-1, 0, 0))
+					vendorRig.place(vendor, f, H)
+				end
+				-- artículos arriba de los cajones (miran a la cámara)
+				local camPos = camera.CFrame.Position
+				for _, d in displays do
+					local p = d.sprite.Position
+					d.sprite.CFrame = CFrame.lookAt(p, Vector3.new(camPos.X, p.Y, camPos.Z))
+					d.decal.Transparency = if has(d.obj.type) then 1 else 0
+				end
+				-- reloj
+				local m = math.floor(timeLeft / 60)
+				local sec = math.floor(timeLeft % 60)
+				local colon = if math.floor(now() / 0.5) % 2 == 0 then ":" else " "
+				local text = string.format("%02d%s%02d", m, colon, sec)
+				ledText.Text = text
+				ledGlow.Text = text
+				ledText.TextColor3 = if timeLeft <= 15 and math.floor(now() / 0.25) % 2 == 0
+					then Color3.fromRGB(255, 122, 106)
+					else Color3.fromRGB(255, 42, 30)
+				clockBox.Visible = intro == nil
+				rest.Visible = intro == nil
+				-- cinemática: barras, fundidos entre tomas y aviso para saltear
+				local bar = if intro then viewH * 0.11 else 0
+				barTop.Size = UDim2.new(1, 0, 0, bar)
+				barBottom.Position = UDim2.new(0, 0, 1, -bar)
+				barBottom.Size = UDim2.new(1, 0, 0, bar)
+				skip.Visible = intro ~= nil
+				skip.Position = UDim2.new(1, -24, 1, -bar / 2)
+				local dark = 0
+				if intro then
+					local s = TIENDA.INTRO[intro.shot]
+					local fadeIn = if intro.shot == 1 then 1 else math.min(1, intro.shotT / TIENDA.INTRO_CUT)
+					local fadeOut = math.min(1, (s.dur - intro.shotT) / TIENDA.INTRO_CUT)
+					dark = 1 - math.min(fadeIn, fadeOut)
+				end
+				introDark.BackgroundTransparency = 1 - dark
+			end
+
+			-- avisos de acción
+			function api.prompts()
+				if exitInView() then
+					queuePrompt("E", "店を出る")
+					return
+				end
+				if vendorInView() then
+					queuePrompt("E", "話す")
+				end
+				local d = displayInView()
+				if d then
+					local def = Config.ITEMS[d.obj.type]
+					if has(d.obj.type) then
+						queuePrompt(nil, def.name .. "はもう持っている")
+					else
+						queuePrompt("E", def.name .. "を取る")
+					end
+				end
+			end
+
+			function api.inIntro(): boolean
+				return intro ~= nil
+			end
+
+			function api.reset()
+				music = nil
+				if vendorRig then
+					vendorRig.model.Parent = nil
+				end
+				intro = nil
+				talkedOnce = false
+				if folder then
+					folder.Parent = nil
+				end
+				world.Parent = workspace
+				itemsFolder.Parent = workspace
+				gameMode = "pasillo"
+			end
+
+			return api
+		end)()
+
+		updateDoorOverlay = updateOverlay
+		function shop.resetDoor()
+			doorAnim = 0
+			doorWait = 0
+			stopDoomSound()
+			doorDoom = nil
+			transition = nil
+			keyState.used = false
+		end
+	end -- puerta y tienda
+
+	-- ─────────────────────────────────────────────────────────────
 	-- MOVIMIENTO Y CÁMARA
 	-- ─────────────────────────────────────────────────────────────
 	local function startStep()
@@ -4302,21 +5605,37 @@ end
 
 	local function updateHud()
 		stepsLabel.Text = string.format("%d 歩", state.step)
-		local forward = state.lookTarget == 0 and not state.move and not state.hide
+		local inShop = gameMode == "tienda"
+		stepsLabel.Visible = not inShop
+		local forward = not inShop and state.lookTarget == 0 and not state.move and not state.hide and not doorDoom
 		leftHint.Visible = forward and canLook(Enum.KeyCode.A)
 		rightHint.Visible = forward and canLook(Enum.KeyCode.D)
-		-- aviso para recoger
-		local it = itemInView()
-		if it then
-			queuePrompt("E", it.def.name .. "を拾う")
-		end
-		-- esconderse (drawRunnerHud de la web)
-		if hideSideAvailable() then
-			queuePrompt("C", "隠れる")
-		elseif state.hide and state.hide.phase == "dentro" and not runner then
-			queuePrompt("C", "隙間から出る")
+		if inShop then
+			shop.prompts()
+		else
+			-- aviso frente a la puerta del paso 1000
+			if atShopDoor() and not doorDoom then
+				if has("llave") then
+					queuePrompt("E", "鍵を持っている：使って開ける")
+				else
+					queuePrompt("E", "扉を開ける（鍵がかかっている）")
+				end
+			end
+			-- aviso para recoger
+			local it = itemInView()
+			if it then
+				queuePrompt("E", it.def.name .. "を拾う")
+			end
+			-- esconderse (drawRunnerHud de la web)
+			if hideSideAvailable() then
+				queuePrompt("C", "隠れる")
+			elseif state.hide and state.hide.phase == "dentro" and not runner then
+				queuePrompt("C", "隙間から出る")
+			end
 		end
 		-- mensaje temporal (se apaga en el último medio segundo)
+		-- en la tienda, debajo del reloj
+		toastLabel.Position = UDim2.new(0.5, 0, 0, math.max(viewH * 0.18, if inShop then 104 else 0))
 		if toast and now() < toast.untilTime then
 			toastLabel.Visible = true
 			toastLabel.Text = toast.text
@@ -4331,6 +5650,14 @@ end
 	local lastColumn = 1
 	local function resetGame()
 		gameOver = nil
+		shop.reset()
+		shop.resetDoor()
+		Corridor.doorPassed = false
+		for cx, model in columns do
+			model:Destroy()
+			columns[cx] = nil
+		end
+		state.angle = 0
 		state.x = 1.5
 		state.lookOffset = 0
 		state.lookTarget = 0
@@ -4415,6 +5742,19 @@ end
 				return
 			end
 		end
+		if doorDoom or transition then
+			return -- el final sin llave y la transición blanca no se interrumpen
+		end
+		if gameMode == "tienda" then
+			if key == Enum.KeyCode.Space and shop.inIntro() then
+				shop.skipIntro()
+			elseif key == Enum.KeyCode.E and not shop.inIntro() then
+				shop.interact()
+			elseif key == Enum.KeyCode.Tab then
+				inventoryUi.visible = not inventoryUi.visible
+			end
+			return
+		end
 		if key == Enum.KeyCode.W and corrMannequin then
 			toast = { text = "道を ふさがれている", untilTime = now() + 1.5 } -- el maniquí bloquea el camino
 			return
@@ -4441,7 +5781,9 @@ end
 		if key == Enum.KeyCode.W then
 			startStep()
 		elseif key == Enum.KeyCode.E then
-			tryPickup()
+			if not openShopDoor() then
+				tryPickup()
+			end
 		elseif key == Enum.KeyCode.F then
 			toggleFlashlight()
 		elseif key == Enum.KeyCode.M then
@@ -4483,6 +5825,8 @@ end
 			updateDialogueVisual()
 			updateSignVisual()
 			updateShieldVisual()
+			updateDoorOverlay()
+			shop.visual()
 			updateGameOver()
 			return
 		end
@@ -4512,6 +5856,37 @@ end
 			if Config.ITEMS[give] and not has(give) then
 				table.insert(inventory, give)
 			end
+		end
+		-- Modo de prueba: workspace:SetAttribute("PruebaTienda", true) -> entrás a la tienda
+		if workspace:GetAttribute("PruebaTienda") then
+			workspace:SetAttribute("PruebaTienda", nil)
+			if gameMode == "pasillo" and not transition then
+				transition = { kind = "entrar", phase = "blanco", t = 0 }
+			end
+		end
+		if gameMode == "tienda" then
+			updateTransition(dt)
+			shop.update(dt)
+			updateDialogue(dt)
+			layoutScreen()
+			shop.camera()
+			shop.visual()
+			updateDialogueVisual()
+			updateDoorOverlay()
+			darkGui.Enabled = false
+			updateHud()
+			updateInventory(dt)
+			mapPanel.Visible = false
+			return
+		end
+		updateDoorDoom(dt)
+		updateTransition(dt)
+		if gameMode == "tienda" then
+			return -- se acaba de entrar a la tienda (se dibuja desde el próximo cuadro)
+		end
+		if gameOver then
+			updateGameOver()
+			return -- el Corredor te atrapó en el final sin llave
 		end
 		local cinematic = corrMannequin ~= nil and corrMannequin.phase == "zoom"
 		if not cinematic then
@@ -4559,6 +5934,9 @@ end
 		updateDialogueVisual()
 		updateSignVisual()
 		updateShieldVisual()
+		updateDoorVisual()
+		updateDoorOverlay()
+		shop.visual()
 		updateLighting()
 		updateHud()
 		updateInventory(dt)

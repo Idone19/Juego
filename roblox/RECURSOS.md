@@ -156,3 +156,24 @@ licencia CC0 (ver `imagenes/LEEME.txt`). No usar los IDs viejos de "muneca",
 | textos 動くな / 進め / 見ていた / 動けない (sin chorreaduras) | 75779557107587, 129528513904726, 92274912220027, 131674100280000 |
 | cartel_cae / rojo / tic / verde / sube | 94464591435347, 113067929495917, 96849207178117, 104309923575978, 86721969148652 |
 | cartel_risa_fea / risita | 116878796626309, 120502218739782 |
+
+## La puerta del paso 1000 y la tienda
+
+Todo dibujado o sintetizado por código en la web y grabado/exportado desde ahí
+(nada bajado de internet). Sin sangre.
+
+| Archivo | ID |
+|---|---|
+| puerta_abierta.png (la pared con el marco, 1024) | 78462102102933 |
+| puerta_cerrada.png (vista desde atrás) | 117891173271312 |
+| puerta_hoja.png | 85780296191034 |
+| puerta_luz.wav / cerradura.wav / condena.wav | 106687286363196, 100853787684762, 132815404115959 |
+| tienda_tiles / tilesDamaged | 129227069747938, 139347822191568 |
+| tienda_concrete / concreteConduit / concretePoster | 76485139922196, 119397231830129, 81988365237889 |
+| tienda_backDoor / exitDoor | 94220353075712, 74966969712944 |
+| tienda_piso / techo | 87987907518830, 70705135097920 |
+| tienda_etiqueta1..6 | 108299221800238, 73379783012829, 100829073331197, 71504130298315, 86142168727816, 109822177783979 |
+| tienda_acorde1..4 (Do, La menor, Fa, Sol) | 101150794512916, 71899284434984, 103249529890271, 83756320170831 |
+
+Los objetos 3D de la tienda (góndolas, cajones, mostrador y lo de la trastienda)
+están en `src/shared/ShopData.luau`, exportados de SHOP_OBJECTS / BACK_OBJECTS.

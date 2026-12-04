@@ -403,6 +403,114 @@ Config.MANIQUI_TALK = {
 	},
 }
 
+-- El vendedor de la tienda (VENDOR_TALK de la web)
+Config.MANIQUI_TALK.saludo = {
+	lines = { "……いらっしゃいませ。", "ゆっくり 見ていってください :)", "時間は たくさん ありますから。" },
+	choices = { { "奥の扉の 鍵は ある？", "llave" }, { "なんでもない", "nada" } },
+}
+Config.MANIQUI_TALK.saludoOtra = { lines = { "……おかえりなさい :)" }, choices = Config.MANIQUI_TALK.saludo.choices }
+Config.MANIQUI_TALK.nada = { lines = { "そうですか :)" } }
+Config.MANIQUI_TALK.llave = {
+	lines = { "奥の扉……？", { text = "あそこには 何も ありませんよ。", jerk = 0.5 }, "……", "本当に 見たいのですか？" },
+	choices = { { "見たい", "dar" }, { "やめておく", "nada2" } },
+}
+Config.MANIQUI_TALK.nada2 = { lines = { "それがいい :)" } }
+Config.MANIQUI_TALK.dar = {
+	lines = {
+		"わかりました。",
+		{ text = "どうぞ。 従業員の鍵です。", give = "llaveStaff" },
+		"中のものには 触らないでくださいね。",
+		{ text = "みんな そう 言われたのに :)", jerk = 0.62 },
+	},
+}
+Config.MANIQUI_TALK.visto = { lines = { { text = "……見ましたね :)", jerk = 0.4 }, "大丈夫。", "まだ 決まっていません。" } }
+Config.VENDOR_SMALLTALK = {
+	"まだ 何か？ :)",
+	"奥は 寒いでしょう :)",
+	"あなたの顔、 いい顔ですね :)",
+	"動いていませんよ。 ずっと ここに いました :)",
+	"外は 長いでしょう。 ここに いれば いいのに :)",
+}
+
+-- ─────────────────────────────────────────────────────────────
+-- LA PUERTA DEL PASO 1000 Y LA TIENDA
+-- ─────────────────────────────────────────────────────────────
+Config.PUERTA = {
+	CARA = "rbxassetid://78462102102933", -- puerta_abierta.png: la pared con el marco (1024)
+	HOJA = "rbxassetid://85780296191034", -- puerta_hoja.png: la hoja que se abre
+	CERRADA = "rbxassetid://117891173271312", -- puerta_cerrada.png: vista desde atrás, ya cerrada
+	-- dónde está la hoja en la cara de la pared (fracciones del ancho y alto)
+	HOJA_RECT = { x = 0.4227, y = 0.1233, w = 0.1538, h = 0.8622 },
+	OPEN_ANGLE = math.rad(100),
+	SOUNDS = {
+		Cerradura = "rbxassetid://100853787684762",
+		Luz = "rbxassetid://106687286363196", -- acorde brillante mientras entra la luz
+		Condena = "rbxassetid://132815404115959", -- sin llave: zumbido que sube y latidos
+	},
+}
+Config.TIENDA = {
+	REST_SECONDS = 180,
+	ORIGIN = Vector3.new(0, 0, -4000), -- la tienda se arma lejos del pasillo
+	MAP = {
+		"#####X#####", -- X: puerta de chapa "SOLO PERSONAL"
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"#####E#####", -- E: puerta de salida "EXIT"
+	},
+	START = { x = 5.5, y = 6.2, angle = -math.pi / 2 },
+	EXIT = { x = 5.5, y = 7.0 },
+	VENDOR = { x = 1.7, y = 4.8 },
+	STOCK = {
+		{ type = "linterna", x = 4.5, y = 3.6 },
+		{ type = "mapaPlus", x = 5.5, y = 3.0 },
+		{ type = "mapa", x = 6.5, y = 3.6 },
+	},
+	MOVE_SPEED = 2.2, -- casillas por segundo
+	TURN_SPEED = 2.4, -- radianes por segundo
+	PLAYER_RADIUS = 0.22,
+	TEXTURES = {
+		tiles = "rbxassetid://129227069747938",
+		tilesDamaged = "rbxassetid://139347822191568",
+		concrete = "rbxassetid://76485139922196",
+		concreteConduit = "rbxassetid://119397231830129",
+		concretePoster = "rbxassetid://81988365237889",
+		backDoor = "rbxassetid://94220353075712",
+		exitDoor = "rbxassetid://74966969712944",
+		piso = "rbxassetid://87987907518830",
+		techo = "rbxassetid://70705135097920",
+	},
+	ETIQUETAS = { -- carteles de precio y etiquetas de los objetos (decal=N)
+		"rbxassetid://108299221800238",
+		"rbxassetid://73379783012829",
+		"rbxassetid://100829073331197",
+		"rbxassetid://71504130298315",
+		"rbxassetid://86142168727816",
+		"rbxassetid://109822177783979",
+	},
+	ACORDES = { -- Do, La menor, Fa, Sol: uno cada 4 s (la música tranquila de la web)
+		"rbxassetid://101150794512916",
+		"rbxassetid://71899284434984",
+		"rbxassetid://103249529890271",
+		"rbxassetid://83756320170831",
+	},
+	ACORDE_VOLUME = 0.11,
+	-- cinemática de entrada: [x, y, ángulo] de / a, o mirando a un punto, o girando alrededor
+	INTRO = {
+		{ dur = 3.6, from = { 5.5, 6.4, -2.5 }, to = { 5.5, 6.2, -0.65 } },
+		{ dur = 3.0, from = { 8.6, 6.3, -2.95 }, to = { 8.1, 5.9, -2.3 } },
+		{ dur = 3.2, from = { 6.6, 4.7, 0 }, to = { 4.4, 4.7, 0 }, look = { 5.5, 3.2 } },
+		{ dur = 2.8, from = { 9.3, 1.4, 2.05 }, to = { 9.1, 1.6, 2.55 } },
+		{ dur = 3.0, from = { 4.0, 2.2, 0 }, to = { 4.9, 1.6, 0 }, look = { 5.5, 0.0 } },
+		{ dur = 3.8, orbit = { x = 1.7, y = 4.8, r = 1.3, a0 = -0.95, a1 = -0.15 } },
+		{ dur = 4.2, from = { 3.15, 4.8, math.pi }, to = { 2.65, 4.8, math.pi } },
+	},
+	INTRO_CUT = 0.28,
+}
+
 -- ─────────────────────────────────────────────────────────────
 -- EL CARTEL (desde el paso 1700): luz roja, luz verde. Si avanzás en rojo,
 -- 15 segundos sin poder moverte y una risa horrible.
@@ -496,7 +604,39 @@ Config.ITEMS.escudo = {
 	afterDoor = true,
 	hint = "一度だけ 致命的な攻撃を防ぐ",
 }
-Config.ITEM_ORDER = { "linterna", "mapa", "escudo" } -- orden en que se revisan
+-- La llave abre la puerta del paso 1000 (aparece desde el paso 500, en la oscuridad)
+Config.ITEMS.llave = {
+	name = "鍵",
+	image = "Llave",
+	aspect = 112 / 256,
+	worldWidth = 0.42,
+	minColumn = 501, -- paso 500
+	maxColumn = 561,
+	respawnAhead = { 18, 40 },
+	maxSpawnColumn = Config.DOOR_COL - 4, -- nunca después de la puerta
+	beforeDoor = true, -- deja de aparecer cuando la puerta ya se abrió
+	needsLight = true,
+	hint = "1000歩目の扉を開ける",
+}
+-- Solo en la tienda
+Config.ITEMS.mapaPlus = {
+	name = "最新の地図",
+	image = "MapaActualizado",
+	aspect = 112 / 256,
+	worldWidth = 0.55,
+	shopOnly = true,
+	key = "M",
+	hint = "Mで見る：存在を赤く示す",
+}
+Config.ITEMS.llaveStaff = {
+	name = "従業員の鍵",
+	image = "LlavePersonal",
+	aspect = 112 / 256,
+	worldWidth = 0.42,
+	shopOnly = true,
+	hint = "関係者以外立入禁止の扉",
+}
+Config.ITEM_ORDER = { "linterna", "mapa", "llave", "escudo" } -- orden en que se revisan
 
 -- El escudo frena un ataque mortal: la entidad grita herida y se va
 Config.ESCUDO = {
