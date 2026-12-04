@@ -36,6 +36,9 @@ El código está en Luau dentro de `src/` y se pasa a Roblox Studio con
 - `workspace:SetAttribute("PruebaPuerta", true)` → el pasillo sigue después de la
   puerta del paso 1000 sin pasar por la tienda.
 - `workspace:SetAttribute("PruebaTienda", true)` → entrás a la tienda ya.
+- `workspace:SetAttribute("PruebaTiendaPos", Vector3.new(x, y, ángulo))` → dentro de la
+  tienda (o la trastienda), te para en esa casilla mirando hacia ese ángulo.
+  Con `PruebaDar` "llaveStaff" se abre la puerta "SOLO PERSONAL" (5.5, 1.8, -math.pi/2).
 - `workspace:SetAttribute("PruebaDar", "llave")` → te da la llave de la puerta del
   paso 1000 (con `PruebaIr` 1000 quedás a un paso de ella). Sin llave, quedarte
   4 s frente a la puerta (o apretar E) dispara el final con el Corredor.

@@ -4724,9 +4724,27 @@ end
 		-- ─────────────────────────────────────────────────────────────
 		shop = (function()
 			local ShopData = require(Shared:WaitForChild("ShopData"))
+			local BACK = Config.TRASTIENDA
+			local TEX = TIENDA.TEXTURES
+			-- las dos habitaciones: la tienda y la de solo personal
+			local ROOMS = {
+				tienda = { map = TIENDA.MAP, origin = TIENDA.ORIGIN, blockers = {} },
+				trastienda = { map = BACK.MAP, origin = BACK.ORIGIN, blockers = {} },
+			}
+			local roomName = "tienda"
 			local MAP = TIENDA.MAP
 			local O = TIENDA.ORIGIN
-			local TEX = TIENDA.TEXTURES
+			local function setRoom(name: string)
+				roomName = name
+				MAP = ROOMS[name].map
+				O = ROOMS[name].origin
+			end
+			local usedStaffKey = false
+			local sawBackRoom = false
+			local seenVisto = false
+			local roomFade = nil -- { t, to }
+			local inspecting = nil -- índice del objeto que se mira de cerca
+			local props = {} -- [prop] = { obj, model }
 			local folder = nil
 			local displays = {} -- { stock, obj, model, owned, sprite, decal }
 			local timeLeft = 0
@@ -4749,6 +4767,13 @@ end
 
 			local function textureFor(cx: number, cy: number): string
 				local tile = tileAt(cx, cy)
+				if roomName == "trastienda" then
+					-- cemento pelado y caños
+					if tile == "X" then
+						return TEX.backDoor
+					end
+					return if Corridor.hash(cx * 5 + cy * 11, 41) < 0.6 then TEX.concrete else TEX.concreteConduit
+				end
 				if tile == "X" then
 					return TEX.backDoor
 				elseif tile == "E" then
@@ -4849,7 +4874,6 @@ end
 			end
 
 			-- huellas en el piso (en casillas), para chocar
-			local blockers = {}
 			local function addBoxes(obj, boxes)
 				local k = 0.4 * (obj.scale or 1) -- casillas por unidad del modelo
 				local a = (obj.turn or 0) * math.pi / 2
@@ -4859,7 +4883,7 @@ end
 					local y1 = obj.y + (b[1] * si + b[2] * co) * k
 					local x2 = obj.x + (b[3] * co - b[4] * si) * k
 					local y2 = obj.y + (b[3] * si + b[4] * co) * k
-					table.insert(blockers, { math.min(x1, x2), math.min(y1, y2), math.max(x1, x2), math.max(y1, y2) })
+					table.insert(ROOMS[roomName].blockers, { math.min(x1, x2), math.min(y1, y2), math.max(x1, x2), math.max(y1, y2) })
 				end
 			end
 
@@ -4874,11 +4898,10 @@ end
 				d.model.Parent = folder
 			end
 
-			local function build()
-				folder = Instance.new("Folder")
-				folder.Name = "Tienda"
+			local function buildRoom(name: string): Model
+				setRoom(name)
 				local room = Instance.new("Model")
-				room.Name = "Salon"
+				room.Name = name
 				room.Parent = folder
 				local faces = {
 					{ Enum.NormalId.Back, 0, 1 },
@@ -4918,6 +4941,23 @@ end
 						end
 					end
 				end
+				return room
+			end
+
+			local function build()
+				folder = Instance.new("Folder")
+				folder.Name = "Tienda"
+				-- la habitación de atrás (oscura) con sus objetos para mirar
+				buildRoom("trastienda")
+				for _, obj in ShopData.trastienda do
+					addBoxes(obj, obj.boxes)
+					local m = Instance.new("Model")
+					m.Name = "Objeto" .. obj.prop
+					buildParts(m, obj, obj.parts)
+					m.Parent = folder
+					props[obj.prop] = { obj = obj, model = m }
+				end
+				buildRoom("tienda")
 				-- objetos: góndolas y cajones con artículos
 				local objects = Instance.new("Model")
 				objects.Name = "Objetos"
@@ -5018,6 +5058,41 @@ end
 			skip.TextColor3 = Color3.fromRGB(230, 220, 200)
 			skip.TextTransparency = 0.45
 			skip.TextStrokeTransparency = 1
+			-- fundido a negro al pasar de una habitación a la otra
+			local fadeBlack = frame(av, BLACK, 1)
+			fadeBlack.Size = UDim2.fromScale(1, 1)
+			fadeBlack.ZIndex = 5
+			-- mirar un objeto de cerca: el objeto en 3D girando despacio y su texto
+			local insp = frame(av, Color3.fromRGB(4, 3, 2), 0.14)
+			insp.Size = UDim2.fromScale(1, 1)
+			insp.ZIndex = 6
+			insp.Visible = false
+			local vpf = Instance.new("ViewportFrame")
+			vpf.BackgroundTransparency = 1
+			vpf.AnchorPoint = Vector2.new(0.5, 0.5)
+			vpf.Ambient = Color3.fromRGB(150, 140, 125)
+			vpf.LightColor = Color3.fromRGB(255, 235, 210)
+			vpf.LightDirection = Vector3.new(-0.3, -1, -0.5)
+			vpf.ZIndex = 7
+			vpf.Parent = insp
+			local vcam = Instance.new("Camera")
+			vcam.FieldOfView = 30
+			vcam.Parent = vpf
+			vpf.CurrentCamera = vcam
+			local inspText = label(insp, "", 19)
+			inspText.AutomaticSize = Enum.AutomaticSize.Y
+			inspText.TextWrapped = true
+			inspText.TextXAlignment = Enum.TextXAlignment.Left
+			inspText.LineHeight = 1.6
+			inspText.TextColor3 = Color3.fromRGB(233, 223, 204)
+			inspText.AnchorPoint = Vector2.new(0, 0.5)
+			inspText.ZIndex = 7
+			local inspClose = label(insp, "E  閉じる", 14)
+			inspClose.TextColor3 = Color3.fromRGB(233, 223, 204)
+			inspClose.TextTransparency = 0.45
+			inspClose.ZIndex = 7
+			local inspShown = nil -- el objeto que está ahora en el ViewportFrame
+			local inspCenter, inspRadius = Vector3.zero, 1
 
 			-- ── Música tranquila: un acorde cada 4 segundos ──
 			local function updateMusic()
@@ -5042,19 +5117,42 @@ end
 			end
 
 			local function busy(): boolean
-				return transition ~= nil or intro ~= nil or dialogue ~= nil
+				return transition ~= nil or intro ~= nil or dialogue ~= nil or roomFade ~= nil or inspecting ~= nil
 			end
 
 			local function exitInView(): boolean
-				return not busy() and lookingAt(TIENDA.EXIT.x, TIENDA.EXIT.y, 1.4, 0.6)
+				return not busy() and roomName == "tienda" and lookingAt(TIENDA.EXIT.x, TIENDA.EXIT.y, 1.4, 0.6)
 			end
 
 			local function vendorInView(): boolean
-				return not busy() and lookingAt(TIENDA.VENDOR.x, TIENDA.VENDOR.y, 1.9, 0.5)
+				return not busy() and roomName == "tienda" and lookingAt(TIENDA.VENDOR.x, TIENDA.VENDOR.y, 1.9, 0.5)
+			end
+
+			local function staffDoorInView(): boolean
+				if busy() then
+					return false
+				end
+				local d = if roomName == "tienda" then TIENDA.STAFF_DOOR else BACK.DOOR
+				return lookingAt(d.x, d.y, 1.4, 0.6)
+			end
+
+			-- el objeto de la trastienda que estás mirando (se mira de cerca con E)
+			local function propInView(): number?
+				if busy() or roomName ~= "trastienda" then
+					return nil
+				end
+				local best, bestDist = nil, math.huge
+				for i, pr in props do
+					local dist = math.sqrt((pr.obj.x - state.x) ^ 2 + (pr.obj.y - state.y) ^ 2)
+					if dist <= 1.6 and dist < bestDist and lookingAt(pr.obj.x, pr.obj.y, 1.6, 0.45) then
+						best, bestDist = i, dist
+					end
+				end
+				return best
 			end
 
 			local function displayInView()
-				if busy() then
+				if busy() or roomName ~= "tienda" then
 					return nil
 				end
 				local best, bestDist = nil, math.huge
@@ -5074,7 +5172,7 @@ end
 						return true
 					end
 				end
-				for _, b in blockers do
+				for _, b in ROOMS[roomName].blockers do
 					if x > b[1] - r and x < b[3] + r and y > b[2] - r and y < b[4] + r then
 						return true
 					end
@@ -5113,6 +5211,9 @@ end
 						rebuildDisplay(d)
 					end
 				end
+				setRoom("tienda")
+				roomFade = nil
+				inspecting = nil
 				folder.Parent = workspace
 				world.Parent = nil -- el pasillo no se ve desde acá
 				itemsFolder.Parent = nil
@@ -5136,6 +5237,9 @@ end
 
 			function api.leave()
 				music = nil
+				setRoom("tienda")
+				roomFade = nil
+				inspecting = nil
 				if vendorRig then
 					vendorRig.model.Parent = nil
 				end
@@ -5185,10 +5289,15 @@ end
 			local function startVendorTalk()
 				local TALK = Config.MANIQUI_TALK
 				local node = "saludo"
-				if has("llaveStaff") then
-					local list = Config.VENDOR_SMALLTALK
-					TALK.charla = { lines = { list[math.random(1, #list)] } }
-					node = "charla"
+				if has("llaveStaff") or usedStaffKey then
+					if sawBackRoom and not seenVisto then
+						node = "visto"
+						seenVisto = true
+					else
+						local list = Config.VENDOR_SMALLTALK
+						TALK.charla = { lines = { list[math.random(1, #list)] } }
+						node = "charla"
+					end
 				elseif talkedOnce then
 					node = "saludoOtra"
 				end
@@ -5197,16 +5306,102 @@ end
 				startTalk(node)
 			end
 
+			-- la puerta "SOLO PERSONAL" (con la llave del personal) y volver
+			local function useStaffDoor(): boolean
+				if not staffDoorInView() then
+					return false
+				end
+				if roomName == "trastienda" then
+					roomFade = { t = 0, to = "tienda" }
+					playSfx("entidadCrujido", nil, 1)
+					return true
+				end
+				local k = table.find(inventory, "llaveStaff")
+				if not k and not usedStaffKey then
+					toast = { text = "鍵がかかっている。", untilTime = now() + 2 }
+					playSound(PUERTA.SOUNDS.Cerradura, 0.8, 0.45) -- picaporte trabado
+					return true
+				end
+				if k then
+					table.remove(inventory, k)
+					usedStaffKey = true
+					toast = { text = "従業員の鍵を使った", untilTime = now() + 2 }
+					playSound(PUERTA.SOUNDS.Cerradura, 1, 1)
+				end
+				roomFade = { t = 0, to = "trastienda" }
+				playSfx("entidadCrujido", nil, 1.3)
+				return true
+			end
+
+			local function updateRoomFade(dt: number)
+				local f = roomFade
+				if not f then
+					return
+				end
+				local before = f.t
+				f.t += dt
+				if before < 0.6 and f.t >= 0.6 then
+					-- a oscuras: cambiar de habitación
+					setRoom(f.to)
+					if f.to == "trastienda" then
+						state.x = BACK.START.x
+						state.y = BACK.START.y
+						state.angle = BACK.START.angle
+						sawBackRoom = true
+					else
+						state.x = TIENDA.STAFF_DOOR.x
+						state.y = TIENDA.STAFF_DOOR.y + 0.7
+						state.angle = math.pi / 2
+					end
+					state.bob = 0
+				end
+				if f.t >= 1.2 then
+					roomFade = nil
+				end
+			end
+
+			-- E (y Space / Escape para cerrar lo que se mira de cerca)
+			function api.key(key: Enum.KeyCode)
+				if transition then
+					return
+				end
+				if intro then
+					if key == Enum.KeyCode.Space then
+						api.skipIntro()
+					end
+					return
+				end
+				if inspecting then
+					if key == Enum.KeyCode.E or key == Enum.KeyCode.Space or key == Enum.KeyCode.Escape then
+						inspecting = nil
+					end
+					return
+				end
+				if roomFade or dialogue or key ~= Enum.KeyCode.E then
+					return
+				end
+				api.interact()
+			end
+
 			-- E en la tienda
 			function api.interact()
 				if busy() then
 					return
 				end
-				if leaveEarly() then
-					return
-				end
 				if vendorInView() then
 					startVendorTalk()
+					return
+				end
+				if useStaffDoor() then
+					return
+				end
+				local pi = propInView()
+				if pi then
+					inspecting = pi
+					playSfx("mapaLevantar", nil, 0.6)
+					return
+				end
+				if leaveEarly() then
 					return
 				end
 				local d = displayInView()
@@ -5299,7 +5494,9 @@ end
 				local vs = vendor
 				vs.wave = 0
 				local target = math.clamp(math.atan2(-(state.y - TIENDA.VENDOR.y), state.x - TIENDA.VENDOR.x), -1.35, 1.35)
-				vs.yaw += (target - vs.yaw) * math.min(1, dt * 1.6)
+				if roomName == "tienda" then
+					vs.yaw += (target - vs.yaw) * math.min(1, dt * 1.6)
+				end
 				local tilt = if vs.pose == "ladeado" then 0.44 else 0
 				if dialogue then
 					tilt = dialogue.tilt
@@ -5318,7 +5515,7 @@ end
 					vs.unseen = 0
 					return
 				end
-				if vendorOnScreen() then
+				if roomName == "tienda" and vendorOnScreen() then
 					vs.unseen = 0
 				else
 					vs.unseen += dt
@@ -5333,8 +5530,10 @@ end
 							end
 							vs.pose = options[math.random(1, #options)]
 							vs.yaw = target -- cuando volvés a mirar, ya te está mirando
-							local dist = math.sqrt((state.x - TIENDA.VENDOR.x) ^ 2 + (state.y - TIENDA.VENDOR.y) ^ 2)
-							creak(math.max(0.15, 1 - dist / 9))
+							if roomName == "tienda" then
+								local dist = math.sqrt((state.x - TIENDA.VENDOR.x) ^ 2 + (state.y - TIENDA.VENDOR.y) ^ 2)
+								creak(math.max(0.15, 1 - dist / 9))
+							end
 						end
 					end
 				end
@@ -5351,6 +5550,13 @@ end
 						light.flickerUntil = t + (80 + math.random() * 300) / 1000
 					end
 				end
+				-- Modo de prueba: workspace:SetAttribute("PruebaTiendaPos", Vector3.new(x, y, ángulo))
+				local pos = workspace:GetAttribute("PruebaTiendaPos")
+				if typeof(pos) == "Vector3" then
+					workspace:SetAttribute("PruebaTiendaPos", nil)
+					intro = nil
+					state.x, state.y, state.angle = pos.X, pos.Y, pos.Z
+				end
 				updateMusic()
 				updateVendor(dt)
 				if intro then
@@ -5366,6 +5572,10 @@ end
 					end
 				end
 				if transition then
+					return
+				end
+				updateRoomFade(dt)
+				if roomFade or inspecting then
 					return
 				end
 				if dialogue then
@@ -5432,7 +5642,56 @@ end
 				Lighting.FogEnd = 100000
 				av.Position = view.Position
 				av.Size = view.Size
-				dim.BackgroundTransparency = 1 - (1 - light.level) * 0.7
+				if roomName == "trastienda" then
+					-- oscura, un solo foco amarillento que titila
+					tint.TintColor = Color3.fromRGB(200, 160, 120)
+					local flick = if math.random() < 0.05 then 0.25 else 0
+					dim.BackgroundTransparency = 1 - (0.32 + flick)
+					vig.ImageTransparency = 0.15
+				else
+					tint.TintColor = Color3.fromRGB(232, 238, 214)
+					dim.BackgroundTransparency = 1 - (1 - light.level) * 0.7
+					vig.ImageTransparency = 0.55
+				end
+				-- fundido entre habitaciones
+				local fade = 0
+				if roomFade then
+					local t = roomFade.t
+					fade = math.clamp(if t < 0.6 then t / 0.6 else 1 - (t - 0.6) / 0.6, 0, 1)
+				end
+				fadeBlack.BackgroundTransparency = 1 - fade
+				-- mirar de cerca
+				insp.Visible = inspecting ~= nil
+				if inspecting then
+					local pr = props[inspecting]
+					if inspShown ~= inspecting then
+						inspShown = inspecting
+						for _, c in vpf:GetChildren() do
+							if c:IsA("Model") then
+								c:Destroy()
+							end
+						end
+						local clone = pr.model:Clone()
+						clone.Parent = vpf
+						local cf, size = clone:GetBoundingBox()
+						inspCenter = cf.Position
+						inspRadius = size.Magnitude / 2
+						inspText.Text = table.concat(BACK.PROPS[inspecting], string.char(10))
+					end
+					local side = math.min(viewW * 0.42, viewH * 0.7)
+					vpf.Size = UDim2.fromOffset(side, side)
+					vpf.Position = UDim2.fromOffset(viewW * 0.25, viewH * 0.5)
+					-- de frente, un poco desde arriba, girando despacio a un lado y al otro
+					local a = (pr.obj.turn or 0) * math.pi / 2
+					local front = Vector3.new(-math.round(math.sin(a)), 0, math.round(math.cos(a)))
+					local swing = math.sin(now() / 1.4) * 0.75
+					local dir = (CFrame.Angles(0, swing, 0):VectorToWorldSpace(front) + Vector3.new(0, 0.36, 0)).Unit
+					local dist = inspRadius / math.tan(math.rad(vcam.FieldOfView / 2)) * 1.05
+					vcam.CFrame = CFrame.lookAt(inspCenter + dir * dist, inspCenter)
+					inspText.Position = UDim2.fromOffset(viewW * 0.48, viewH * 0.5)
+					inspText.Size = UDim2.fromOffset(viewW * 0.47, 0)
+					inspClose.Position = UDim2.new(0, viewW * 0.48, 0.5, inspText.AbsoluteSize.Y / 2 + 16)
+				end
 				-- el vendedor
 				if vendorRig then
 					local origin = O + Vector3.new(TIENDA.VENDOR.x * C, 0, TIENDA.VENDOR.y * C)
@@ -5485,6 +5744,18 @@ end
 				if vendorInView() then
 					queuePrompt("E", "話す")
 				end
+				if staffDoorInView() then
+					if roomName == "trastienda" then
+						queuePrompt("E", "店に戻る")
+					elseif has("llaveStaff") or usedStaffKey then
+						queuePrompt("E", "従業員の鍵で 開ける")
+					else
+						queuePrompt("E", "関係者以外立入禁止")
+					end
+				end
+				if propInView() then
+					queuePrompt("E", "調べる")
+				end
 				local d = displayInView()
 				if d then
 					local def = Config.ITEMS[d.obj.type]
@@ -5502,6 +5773,12 @@ end
 
 			function api.reset()
 				music = nil
+				setRoom("tienda")
+				roomFade = nil
+				inspecting = nil
+				usedStaffKey = false
+				sawBackRoom = false
+				seenVisto = false
 				if vendorRig then
 					vendorRig.model.Parent = nil
 				end
@@ -5746,12 +6023,10 @@ end
 			return -- el final sin llave y la transición blanca no se interrumpen
 		end
 		if gameMode == "tienda" then
-			if key == Enum.KeyCode.Space and shop.inIntro() then
-				shop.skipIntro()
-			elseif key == Enum.KeyCode.E and not shop.inIntro() then
-				shop.interact()
-			elseif key == Enum.KeyCode.Tab then
+			if key == Enum.KeyCode.Tab then
 				inventoryUi.visible = not inventoryUi.visible
+			else
+				shop.key(key)
 			end
 			return
 		end

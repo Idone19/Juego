@@ -509,6 +509,30 @@ Config.TIENDA = {
 		{ dur = 4.2, from = { 3.15, 4.8, math.pi }, to = { 2.65, 4.8, math.pi } },
 	},
 	INTRO_CUT = 0.28,
+	STAFF_DOOR = { x = 5.5, y = 1.0 }, -- cara de la puerta "SOLO PERSONAL", desde la tienda
+}
+
+-- La habitación de solo personal (detrás de la puerta X de la tienda)
+Config.TRASTIENDA = {
+	ORIGIN = Config.TIENDA.ORIGIN + Vector3.new(0, 0, 300),
+	MAP = {
+		"#####",
+		"#...#",
+		"#...#",
+		"#...#",
+		"##X##", -- X: la puerta, vista desde adentro
+	},
+	START = { x = 2.5, y = 3.45, angle = -math.pi / 2 },
+	DOOR = { x = 2.5, y = 4.0 },
+	-- lo que se mira de cerca (E): el texto de cada objeto (BACK_PROPS de la web)
+	PROPS = {
+		[0] = { "マネキンの頭が 箱いっぱい。", "どれも 同じ顔が 手で 描かれている :)", "ひとつだけ、 泣き顔が 塗りつぶされている。" },
+		[1] = { "顔のない マネキン。", "首の札に 「次」 と 書いてある。", "……背の高さが あなたと 同じだ。" },
+		[2] = { "タイムカードが 何十枚も。", "名前は 全部 黒く 塗りつぶされている。", "一番新しい 一枚だけ 名前がない。 打刻： 1000歩。" },
+		[3] = { "電池の切れた 懐中電灯の山。", "片方だけの靴、 割れた眼鏡。", "前の 客たちの ものだろうか。" },
+		[4] = { "店員の規則", "一、 客には いつも 笑顔で。", "二、 客を 外に 出さないこと。", "三、 新しい顔が 決まるまで 待つこと :)" },
+		[5] = { "廊下の写真が 何十枚も 貼ってある。", "どの写真にも 奥に 小さな 人影。", "一番新しい 一枚には…… あなたの 背中が 写っている。" },
+	},
 }
 
 -- ─────────────────────────────────────────────────────────────
