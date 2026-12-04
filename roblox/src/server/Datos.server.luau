@@ -95,7 +95,6 @@ local function loadProfile(player: Player)
 			p.weekId = tonumber(data.weekId) or weekIndex()
 			p.donated = tonumber(data.donated) or 0
 			p.lang = data.lang
-			p.coins = math.max(0, math.floor(tonumber(data.coins) or 0))
 			p.receipts = typeof(data.receipts) == "table" and data.receipts or {}
 		end
 	end
@@ -166,33 +165,8 @@ for _, player in Players:GetPlayers() do
 	task.spawn(loadProfile, player)
 end
 
--- Monedas: se guardan cada 30 s si cambiaron, y al salir
-local function saveCoins(player: Player)
-	local p = profiles[player]
-	if not p or not p.coinsDirty or not stores then
-		return
-	end
-	p.coinsDirty = false
-	local uid, value = player.UserId, p.coins
-	pcall(function()
-		stores.players:UpdateAsync(key(uid), function(old)
-			old = typeof(old) == "table" and old or {}
-			old.coins = value
-			return old
-		end)
-	end)
-end
-task.spawn(function()
-	while true do
-		task.wait(30)
-		for player in profiles do
-			task.spawn(saveCoins, player)
-		end
-	end
-end)
-
+-- Las monedas NO se guardan: son de la partida (al morir volvés a 0)
 Players.PlayerRemoving:Connect(function(player)
-	saveCoins(player)
 	local run = runs[player]
 	if run and run.steps > 0 then
 		saveSteps(player, run.steps)
@@ -202,9 +176,6 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 game:BindToClose(function()
-	for player in profiles do
-		saveCoins(player)
-	end
 	for player, run in runs do
 		if run.steps > 0 then
 			saveSteps(player, run.steps)
@@ -236,6 +207,10 @@ stepsEv.OnServerEvent:Connect(function(player, steps, finished)
 			task.spawn(saveSteps, player, run.steps)
 		end
 		runs[player] = { start = os.clock(), steps = 0, bonus = 0 } -- empieza otra partida
+		local p = profiles[player]
+		if p then
+			p.coins = 0 -- las monedas son de cada partida
+		end
 	end
 end)
 
@@ -278,7 +253,6 @@ profileFn.OnServerInvoke = function(player)
 		best = p.best,
 		week = if p.weekId == weekIndex() then p.week else 0,
 		donated = p.donated,
-		coins = p.coins,
 	}
 end
 
@@ -303,7 +277,6 @@ coinEv.OnServerEvent:Connect(function(player, testAmount)
 	end
 	lastCoin[player] = t
 	p.coins += 1
-	p.coinsDirty = true
 end)
 
 -- ── Compras con monedas (las ventanas de error cada 500 pasos) ──
@@ -312,6 +285,27 @@ buyFn.OnServerInvoke = function(player, kind, mult)
 	local p = profiles[player]
 	if not p then
 		return { ok = false }
+	end
+	-- los boosts gratis de la tienda de descanso (x3, x4, x5 en los pasos 3000 y 5000)
+	if kind == "regalo" then
+		local run = runs[player]
+		if not run or typeof(mult) ~= "number" or not table.find({ 3, 4, 5 }, mult) then
+			return { ok = false, coins = p.coins }
+		end
+		run.gifts = run.gifts or {}
+		local n = run.gifts[mult] or 0
+		local reached = 0
+		for _, step in Config.DESCANSOS do
+			if run.steps >= step - 50 then
+				reached += 1
+			end
+		end
+		if n >= reached then
+			return { ok = false, coins = p.coins }
+		end
+		run.gifts[mult] = n + 1
+		run.bonus += OF.BOOST_SECONDS * MAX_RATE * (mult - 1)
+		return { ok = true, coins = p.coins }
 	end
 	local price = nil
 	if kind == "escudo" or kind == "llave" then
@@ -326,7 +320,6 @@ buyFn.OnServerInvoke = function(player, kind, mult)
 		return { ok = false, reason = "pocas", coins = p.coins }
 	end
 	p.coins -= price
-	p.coinsDirty = true
 	local run = runs[player]
 	if kind == "boost" and run then
 		-- el boost deja dar más pasos por segundo durante ese minuto

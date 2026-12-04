@@ -11,6 +11,16 @@ local Corridor = {}
 
 Corridor.seed = math.random(0, 0x7fffffff) -- pasillo distinto en cada partida
 Corridor.doorPassed = false
+-- Las puertas de descanso (la tienda otra vez, pasos 3000 y 5000): columna -> pasada
+Corridor.restCols = {}
+for _, step in Config.DESCANSOS do
+	Corridor.restCols[step + 2] = true
+end
+Corridor.restPassed = {}
+
+function Corridor.isRestDoor(cx: number): boolean
+	return Corridor.restCols[cx] == true
+end
 
 -- Multiplicación de 32 bits (como Math.imul de JavaScript)
 local function imul(a, b)
@@ -51,6 +61,14 @@ function Corridor.tileAt(cx: number, cy: number): string
 	end
 	if cx > Config.DOOR_COL and not Corridor.doorPassed then
 		return "#"
+	end
+	if Corridor.restCols[cx] then
+		return if cy == Config.CORRIDOR_Y then "D" else "#"
+	end
+	for col in Corridor.restCols do
+		if cx > col and not Corridor.restPassed[col] then
+			return "#"
+		end
 	end
 	if cy == Config.CORRIDOR_Y then
 		return "."

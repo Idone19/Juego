@@ -123,6 +123,18 @@ subidas por mes según la cuenta.
 - La ventana espera a que no haya entidades; abierta no se camina ni aparece nada, y después hay 4 s de gracia.
 - Dificultad (`Config.AGRESIVIDAD`): desde el paso 1000, cada 1000 pasos las esperas entre entidades bajan
   un 8 % (tope 35 %); con 2 entidades el aumento se frena y con 3 no aparece ninguna.
-- Las monedas las guarda el servidor (`Moneda`, `Comprar`); con el juego publicado se conservan entre partidas.
+- Las monedas las cuenta el servidor (`Moneda`, `Comprar`) y son de cada partida: al morir volvés a 0.
+- Cada opción muestra la imagen del objeto (o un cartel "x4" para los boosts).
+
+## Descansos (la tienda otra vez en los pasos 3000 y 5000)
+
+- `Config.DESCANSOS`: en esos pasos hay otra puerta; se abre sin llave (ya desbloqueaste la tienda en el 1000).
+- Adentro no hay cinemática ("また来ましたね :)") y, además de los objetos de siempre, hay tres cajones
+  con boosts gratis x3, x4 y x5 (`TIENDA.BOOST_STOCK`, ítems `boost3/4/5`).
+- Al salir (por EXIT o porque se acaba el tiempo) arrancan en cadena: x5, después x4, después x3,
+  un minuto cada uno. Un boost que tenías se pausa en la tienda y entra en la cadena.
+- El servidor acepta los pasos de más con `Comprar("regalo", m)`: como mucho un regalo de cada tipo
+  por descanso alcanzado.
+- Antes de cada puerta de descanso tampoco aparecen entidades (`SHOP_CALM_COLUMNS`).
 - Pruebas: `PruebaMonedas` (fija el saldo, solo Studio), `PruebaOferta` (abre la de ese paso),
   `PruebaComprar` (1, 2 o 3 = cancelar).

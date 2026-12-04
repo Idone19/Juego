@@ -522,6 +522,12 @@ Config.TIENDA = {
 	},
 	INTRO_CUT = 0.28,
 	STAFF_DOOR = { x = 5.5, y = 1.0 }, -- cara de la puerta "SOLO PERSONAL", desde la tienda
+	-- los cajones con los multiplicadores (solo en las visitas de descanso)
+	BOOST_STOCK = {
+		{ type = "boost3", x = 4.0, y = 4.75 },
+		{ type = "boost4", x = 5.5, y = 4.75 },
+		{ type = "boost5", x = 7.0, y = 4.75 },
+	},
 }
 
 -- La habitación de solo personal (detrás de la puerta X de la tienda)
@@ -803,6 +809,10 @@ Config.AGRESIVIDAD = { DESDE = 1000, POR_MIL = 0.08, TOPE = 0.35 }
 -- ─────────────────────────────────────────────────────────────
 -- MENÚ
 -- ─────────────────────────────────────────────────────────────
+-- La tienda vuelve a aparecer como descanso (sin llave: ya está desbloqueada)
+-- a estos pasos caminados. Adentro, además, los multiplicadores x3, x4 y x5 gratis.
+Config.DESCANSOS = { 3000, 5000 }
+
 Config.TITULO = "RUNSteps"
 
 -- Sonidos del menú (Pro Sound Effects, librería con licencia de Roblox, gratis)
@@ -961,6 +971,20 @@ Config.ITEMS.llaveStaff = {
 	shopOnly = true,
 	hint = "関係者以外立入禁止の扉",
 }
+-- Multiplicadores de pasos: gratis en la tienda de descanso (pasos 3000 y 5000).
+-- Se activan al salir de la tienda (o cuando se acaba su tiempo), uno detrás
+-- del otro, del más fuerte al más débil, 1 minuto cada uno.
+for _, m in { 3, 4, 5 } do
+	Config.ITEMS["boost" .. m] = {
+		name = "歩数 x" .. m,
+		badge = "x" .. m, -- se dibuja como texto (no tiene imagen)
+		boost = m,
+		aspect = 1,
+		worldWidth = 0.4,
+		shopOnly = true,
+		hint = "店を出ると始まる",
+	}
+end
 Config.ITEM_ORDER = { "linterna", "mapa", "llave", "escudo" } -- orden en que se revisan
 
 -- El escudo frena un ataque mortal: la entidad grita herida y se va

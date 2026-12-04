@@ -789,8 +789,8 @@ local function updateInventory(dt: number)
 		local shown = if inventoryUi.visible then easeOutBack(loc) else easeInCubic(loc)
 		s.frame.Position = UDim2.new(0, 24 - (1 - shown) * 200, 1, -70 - (i - 1) * 56)
 		local def = Config.ITEMS[itemType]
-		s.icon.Image = Config.IMAGES[def.image]
-		s.key.Text = def.key or ""
+		s.icon.Image = if def.image then Config.IMAGES[def.image] else ""
+		s.key.Text = def.key or def.badge or ""
 		local on = (itemType == "linterna" and flashlight.on) or ((itemType == "mapa" or itemType == "mapaPlus") and mapVisible)
 		s.state.Text = if def.key then (if on then "ON" else "OFF") else ""
 		local col = if on then Color3.fromRGB(255, 233, 168) else Color3.fromRGB(150, 150, 150)
@@ -1067,7 +1067,8 @@ end
 
 	-- ─────────────────────────────────────────────────────────────
 	-- MONEDAS: una por cada entidad que echás con la luz o frenás con el escudo.
-	-- Se van juntando (no se pierden al morir) para comprar después.
+	-- Sirven para las compras de la ventana de error. Son de cada partida:
+	-- al morir volvés a empezar con 0.
 	-- ─────────────────────────────────────────────────────────────
 	local coins = { count = 0 }
 	do
@@ -1175,7 +1176,16 @@ end
 			if gameMode == "tienda" or transition or workspace:GetAttribute("PruebaCalma") then
 				return true -- (PruebaCalma: modo de prueba sin entidades)
 			end
-			return not Corridor.doorPassed and state.x > Config.DOOR_COL - Config.SHOP_CALM_COLUMNS
+			if not Corridor.doorPassed and state.x > Config.DOOR_COL - Config.SHOP_CALM_COLUMNS then
+				return true
+			end
+			-- también antes de una puerta de descanso
+			for col in Corridor.restCols do
+				if not Corridor.restPassed[col] and state.x > col - Config.SHOP_CALM_COLUMNS and state.x < col then
+					return true
+				end
+			end
+			return false
 		end
 
 		function bobFrameIndex(speed: number): number
@@ -4610,6 +4620,7 @@ end
 	-- ─────────────────────────────────────────────────────────────
 	local PUERTA = Config.PUERTA
 	local TIENDA = Config.TIENDA
+	local doorAhead, shopVisit
 	local atShopDoor, openShopDoor, updateDoorDoom, updateTransition, updateDoorVisual, updateDoorOverlay, shop
 	do
 		-- el mapa actualizado marca estas amenazas
@@ -4711,13 +4722,24 @@ end
 			leaf.CFrame = CFrame.new(hinge) * CFrame.Angles(0, -theta, 0) * CFrame.new(0.06, 0, -holeW / 2)
 		end
 
+		-- la puerta cerrada que tenés justo adelante (la de la tienda o una de descanso)
+		function doorAhead(): number?
+			local c = math.floor(state.x) + 1
+			if c == Config.DOOR_COL and not Corridor.doorPassed then
+				return c
+			end
+			if Corridor.isRestDoor(c) and not Corridor.restPassed[c] then
+				return c
+			end
+			return nil
+		end
+
 		function atShopDoor(): boolean
 			return gameMode == "pasillo"
-				and not Corridor.doorPassed
+				and doorAhead() ~= nil
 				and transition == nil
 				and state.move == nil
 				and state.hide == nil
-				and math.floor(state.x) == Config.DOOR_COL - 1
 				and math.abs(state.lookOffset) < 0.1
 		end
 
@@ -4749,7 +4771,7 @@ end
 			local d = doorDoom
 			if not d then
 				-- si te quedás parado frente a la puerta sin llave, igual empieza
-				if atShopDoor() and not has("llave") then
+				if atShopDoor() and doorAhead() == Config.DOOR_COL and not has("llave") then
 					doorWait += dt
 					if doorWait > 4 then
 						startDoorDoom()
@@ -4807,6 +4829,18 @@ end
 			if doorDoom then
 				return true
 			end
+			local col = doorAhead()
+			if col ~= Config.DOOR_COL then
+				-- descanso: ya la desbloqueaste, se abre sola
+				shopVisit = { kind = "descanso", col = col }
+				toast = { text = "休憩所に入る", untilTime = now() + 2.5 }
+				playSound(PUERTA.SOUNDS.Cerradura, 1, 1)
+				transition = { kind = "entrar", phase = "puerta", t = 0 }
+				table.clear(heldLookKeys)
+				playSound(PUERTA.SOUNDS.Luz, 1, 1)
+				return true
+			end
+			shopVisit = { kind = "primera", col = Config.DOOR_COL }
 			local k = table.find(inventory, "llave")
 			if not k then
 				startDoorDoom() -- sin llave
@@ -5238,6 +5272,94 @@ end
 				vendorRig.model.Parent = folder
 			end
 
+			-- Los cajones de los boosts (solo en los descansos): copian el cajón de la
+			-- linterna y arriba tienen un cartel "x3", "x4", "x5".
+			local boostDisplays = nil
+			local function buildBoostDisplays()
+				local base = nil
+				for _, obj in ShopData.tienda do
+					if obj.type == "linterna" then
+						base = obj
+					end
+				end
+				boostDisplays = {}
+				setRoom("tienda")
+				for _, st in TIENDA.BOOST_STOCK do
+					local obj = table.clone(base)
+					obj.type = st.type
+					obj.x = st.x
+					obj.y = st.y
+					obj.boost = true
+					local def = Config.ITEMS[st.type]
+					local w = 0.3 * H
+					local sprite = Instance.new("Part")
+					sprite.Anchored = true
+					sprite.CanCollide = false
+					sprite.CanQuery = false
+					sprite.CanTouch = false
+					sprite.CastShadow = false
+					sprite.Transparency = 1
+					sprite.Size = Vector3.new(w, w, 0.05)
+					sprite.Position = O + Vector3.new(obj.x * C, 0.29 * H + w / 2, obj.y * C)
+					sprite.Parent = folder
+					local gui = Instance.new("SurfaceGui")
+					gui.Face = Enum.NormalId.Front
+					gui.CanvasSize = Vector2.new(200, 200)
+					gui.LightInfluence = 0
+					gui.Parent = sprite
+					local plate = Instance.new("Frame")
+					plate.Size = UDim2.fromScale(0.9, 0.62)
+					plate.Position = UDim2.fromScale(0.05, 0.19)
+					plate.BackgroundColor3 = Color3.fromRGB(24, 20, 14)
+					plate.BorderSizePixel = 0
+					plate.Parent = gui
+					local stroke = Instance.new("UIStroke")
+					stroke.Color = Color3.fromRGB(255, 214, 90)
+					stroke.Thickness = 6
+					stroke.Parent = plate
+					local t = Instance.new("TextLabel")
+					t.BackgroundTransparency = 1
+					t.Size = UDim2.fromScale(1, 1)
+					t.Font = Enum.Font.SpecialElite
+					t.Text = def.badge
+					t.TextScaled = true
+					t.TextColor3 = Color3.fromRGB(255, 214, 90)
+					t.Parent = plate
+					local d = { obj = obj, sprite = sprite, gui = gui }
+					rebuildDisplay(d)
+					table.insert(displays, d)
+					table.insert(boostDisplays, d)
+				end
+			end
+
+			-- los cajones de boosts se ven y chocan solo en los descansos
+			local boostBlockers = {}
+			local function showBoosts(on: boolean)
+				if on and not boostDisplays then
+					local before = #ROOMS.tienda.blockers
+					buildBoostDisplays()
+					for i = before + 1, #ROOMS.tienda.blockers do
+						table.insert(boostBlockers, ROOMS.tienda.blockers[i])
+					end
+				end
+				if not boostDisplays then
+					return
+				end
+				for _, d in boostDisplays do
+					d.hidden = not on
+					d.model.Parent = if on then folder else nil
+				end
+				local list = ROOMS.tienda.blockers
+				for _, b in boostBlockers do
+					local i = table.find(list, b)
+					if on and not i then
+						table.insert(list, b)
+					elseif not on and i then
+						table.remove(list, i)
+					end
+				end
+			end
+
 			-- ── Luz de tubo: verdosa, titila a veces; viñeta suave ──
 			local tint = Instance.new("ColorCorrectionEffect")
 			tint.Name = "LuzTienda"
@@ -5399,7 +5521,7 @@ end
 				local best, bestDist = nil, math.huge
 				for _, d in displays do
 					local dist = math.sqrt((d.obj.x - state.x) ^ 2 + (d.obj.y - state.y) ^ 2)
-					if dist <= 1.5 and dist < bestDist and lookingAt(d.obj.x, d.obj.y, 1.5, 0.5) then
+					if not d.hidden and dist <= 1.5 and dist < bestDist and lookingAt(d.obj.x, d.obj.y, 1.5, 0.5) then
 						best, bestDist = d, dist
 					end
 				end
@@ -5452,6 +5574,9 @@ end
 						rebuildDisplay(d)
 					end
 				end
+				local rest = shopVisit ~= nil and shopVisit.kind == "descanso"
+				showBoosts(rest)
+				ofertas.pause()
 				setRoom("tienda")
 				roomFade = nil
 				inspecting = nil
@@ -5471,8 +5596,14 @@ end
 				mapVisible = false
 				timeLeft = TIENDA.REST_SECONDS
 				music = { nextChord = now() + 0.5, index = 0, fade = 0.5 }
-				intro = { shot = 1, shotT = 0, chimed = false, greeted = false }
-				toast = nil
+				if rest then
+					-- ya la conocés: sin la cinemática de entrada
+					intro = nil
+					toast = { text = L("また来ましたね :)"), untilTime = now() + 3 }
+				else
+					intro = { shot = 1, shotT = 0, chimed = false, greeted = false }
+					toast = nil
+				end
 				vendor.pose = "apoyado"
 			end
 
@@ -5493,12 +5624,28 @@ end
 				world.Parent = workspace
 				itemsFolder.Parent = workspace
 				-- la puerta queda cerrada detrás y el pasillo sigue
-				Corridor.doorPassed = true
+				local col = if shopVisit then shopVisit.col else Config.DOOR_COL
+				if col == Config.DOOR_COL then
+					Corridor.doorPassed = true
+				else
+					Corridor.restPassed[col] = true
+				end
+				shopVisit = nil
 				for cx, model in columns do
 					model:Destroy()
 					columns[cx] = nil
 				end
-				state.x = Config.DOOR_COL + 1.5
+				state.x = col + 1.5
+				-- los boosts que agarraste arrancan ahora (x5, después x4, después x3)
+				local gifts = {}
+				for i = #inventory, 1, -1 do
+					local def = Config.ITEMS[inventory[i]]
+					if def and def.boost then
+						table.insert(gifts, def.boost)
+						table.remove(inventory, i)
+					end
+				end
+				ofertas.resume(gifts)
 				state.y = CY + 0.5
 				state.angle = 0
 				state.lookOffset = 0
@@ -5949,7 +6096,12 @@ end
 				for _, d in displays do
 					local p = d.sprite.Position
 					d.sprite.CFrame = CFrame.lookAt(p, Vector3.new(camPos.X, p.Y, camPos.Z))
-					d.decal.Transparency = if has(d.obj.type) then 1 else 0
+					local gone = has(d.obj.type) or d.hidden
+					if d.decal then
+						d.decal.Transparency = if gone then 1 else 0
+					else
+						d.gui.Enabled = not gone
+					end
 				end
 				-- reloj
 				local m = math.floor(timeLeft / 60)
@@ -7902,6 +8054,7 @@ end
 		local pending = nil -- un múltiplo de 500 esperando a que esté tranquilo
 		local graceUntil = 0
 		local current = nil -- las opciones de la ventana abierta
+		local queue = {} -- boosts esperando su turno: { mult, secs }
 
 		local boostLabel = label(view, "", 16)
 		boostLabel.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
@@ -8034,7 +8187,12 @@ end
 			current = { mark = mark, options = list }
 			local shown = {}
 			for i, o in list do
-				shown[i] = { text = optionText(o), enabled = coins.count >= o.price }
+				local def = o.kind ~= "boost" and Config.ITEMS[o.kind]
+				shown[i] = {
+					text = optionText(o),
+					enabled = coins.count >= o.price,
+					pic = if def then { image = Config.IMAGES[def.image] } else { badge = "x" .. o.mult },
+				}
 			end
 			table.clear(heldLookKeys)
 			win.open({ lines = lines(mark), options = shown, cancel = L("キャンセル") }, buy, function()
@@ -8045,9 +8203,16 @@ end
 
 		function api.update(dt: number)
 			win.update(dt)
-			if boost and now() >= boost.untilTime then
+			if boost and not boost.paused and now() >= boost.untilTime then
 				boost = nil
-				toast = { text = L("ブースト終了"), untilTime = now() + 2 }
+				local nextOne = table.remove(queue, 1)
+				if nextOne then
+					-- sigue el próximo de la tienda de descanso
+					boost = { mult = nextOne.mult, untilTime = now() + nextOne.secs }
+					toast = { text = L("歩数 x%d！", nextOne.mult), untilTime = now() + 2.5 }
+				else
+					toast = { text = L("ブースト終了"), untilTime = now() + 2 }
+				end
 			end
 			-- Modo de prueba: workspace:SetAttribute("PruebaComprar", 1) -> aprieta ese botón (3 = cancelar)
 			local press = workspace:GetAttribute("PruebaComprar")
@@ -8077,8 +8242,8 @@ end
 			end
 			local mark = math.floor(walked() / OF.EVERY) * OF.EVERY
 			if mark > lastMark then
-				if mark == Config.SHOP_DOOR_STEP then
-					lastMark = mark -- en el paso 1000 está la puerta: ahí no hay ventana
+				if mark == Config.SHOP_DOOR_STEP or table.find(Config.DESCANSOS, mark) then
+					lastMark = mark -- en el 1000 (y en los descansos) está la puerta: ahí no hay ventana
 				else
 					pending = mark
 				end
@@ -8091,7 +8256,9 @@ end
 		function api.visual(show: boolean)
 			boostLabel.Visible = show and boost ~= nil
 			if boost then
-				boostLabel.Text = string.format("x%d   %ds", boost.mult, math.max(0, math.ceil(boost.untilTime - now())))
+				local secs = if boost.paused then boost.left else boost.untilTime - now()
+				boostLabel.Text = string.format("x%d   %ds", boost.mult, math.max(0, math.ceil(secs)))
+					.. (if #queue > 0 then string.format("   +%d", #queue) else "")
 				-- late en el último cuarto
 				local left = boost.untilTime - now()
 				boostLabel.TextTransparency = if left < 15 and math.floor(now() * 4) % 2 == 0 then 0.5 else 0
@@ -8111,10 +8278,58 @@ end
 			return win.isOpen() or now() < graceUntil
 		end
 
+		-- en la tienda el boost no corre (no se dan pasos ahí)
+		function api.pause()
+			if boost and not boost.paused then
+				boost.paused = true
+				boost.left = math.max(0, boost.untilTime - now())
+			end
+		end
+
+		-- al salir de la tienda: sigue el boost que tenías y arrancan los regalados,
+		-- del más fuerte al más débil, un minuto cada uno
+		function api.resume(gifts: { number }?)
+			if gifts and #gifts > 0 then
+				local list = {}
+				if boost then
+					table.insert(list, { mult = boost.mult, secs = if boost.paused then boost.left else boost.untilTime - now() })
+				end
+				for _, q in queue do
+					table.insert(list, q)
+				end
+				for _, m in gifts do
+					table.insert(list, { mult = m, secs = OF.BOOST_SECONDS })
+				end
+				table.sort(list, function(a, b)
+					return a.mult > b.mult
+				end)
+				local first = table.remove(list, 1)
+				queue = list
+				boost = { mult = first.mult, untilTime = now() + first.secs }
+				toast = { text = L("歩数 x%d！", first.mult), untilTime = now() + 3 }
+				playSound(Config.MONEDAS.SOUND, 0.7, 0.8)
+				-- avisarle al servidor para que acepte los pasos de más
+				task.spawn(function()
+					local rem = ReplicatedStorage:FindFirstChild("Remotos")
+					local fn = rem and rem:FindFirstChild("Comprar")
+					if fn then
+						for _, m in gifts do
+							pcall(function()
+								fn:InvokeServer("regalo", m)
+							end)
+						end
+					end
+				end)
+			elseif boost and boost.paused then
+				boost = { mult = boost.mult, untilTime = now() + boost.left }
+			end
+		end
+
 		function api.reset()
 			lastMark = 0
 			pending = nil
 			boost = nil
+			queue = {}
 			current = nil
 			graceUntil = 0
 			if win.isOpen() then
@@ -8211,7 +8426,9 @@ end
 		else
 			-- aviso frente a la puerta del paso 1000
 			if atShopDoor() and not doorDoom then
-				if has("llave") then
+				if doorAhead() ~= Config.DOOR_COL then
+					queuePrompt("E", "休憩所に入る")
+				elseif has("llave") then
 					queuePrompt("E", "鍵を持っている：使って開ける")
 				else
 					queuePrompt("E", "扉を開ける（鍵がかかっている）")
@@ -8248,12 +8465,15 @@ end
 		gameOver = nil
 		reportedSteps = 0
 		ofertas.reset()
+		coins.set(0) -- las monedas no se acumulan entre partidas
 		shop.reset()
 		shop.resetDoor()
 		events.reset()
 		nuevas.reset()
 		pressure.skipped = 0
 		Corridor.doorPassed = false
+		table.clear(Corridor.restPassed)
+		shopVisit = nil
 		for cx, model in columns do
 			model:Destroy()
 			columns[cx] = nil
@@ -8317,20 +8537,6 @@ end
 			resetGame()
 		end,
 	})
-
-	-- las monedas guardadas (si el juego está publicado vienen del servidor)
-	task.spawn(function()
-		local rem = ReplicatedStorage:WaitForChild("Remotos", 15)
-		if not rem then
-			return
-		end
-		local ok, r = pcall(function()
-			return rem:WaitForChild("Perfil"):InvokeServer()
-		end)
-		if ok and typeof(r) == "table" and typeof(r.coins) == "number" and r.coins > coins.count then
-			coins.set(r.coins)
-		end
-	end)
 
 	-- ── Teclado ──
 	UserInputService.InputBegan:Connect(function(input, processed)

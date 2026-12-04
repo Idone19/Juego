@@ -18,7 +18,7 @@ local DARK = Color3.fromRGB(10, 10, 10)
 local SYS = Font.fromEnum(Enum.Font.Arial)
 local SYS_BOLD = Font.new(SYS.Family, Enum.FontWeight.Bold)
 
-local W, H = 470, 206
+local W, H = 480, 224
 
 local Ventana = {}
 
@@ -148,7 +148,7 @@ function Ventana.new(soundId: string)
 	row.BackgroundTransparency = 1
 	row.AnchorPoint = Vector2.new(0.5, 1)
 	row.Position = UDim2.new(0.5, 0, 1, -12)
-	row.Size = UDim2.new(1, -20, 0, 34)
+	row.Size = UDim2.new(1, -20, 0, 50)
 	row.ZIndex = 11
 	row.Parent = win
 	local layout = Instance.new("UIListLayout")
@@ -190,13 +190,14 @@ function Ventana.new(soundId: string)
 		end
 	end
 
-	local function makeButton(label: string, enabled: boolean, order: number, width: number)
+	-- pic = { image = "rbxassetid://…" } o { badge = "x3" } (el dibujo del objeto a la izquierda)
+	local function makeButton(label: string, enabled: boolean, order: number, width: number, pic)
 		local b = Instance.new("TextButton")
 		b.AutoButtonColor = false
 		b.BackgroundColor3 = GRAY
 		b.BorderSizePixel = 0
 		b.Text = ""
-		b.Size = UDim2.fromOffset(width, 34)
+		b.Size = UDim2.fromOffset(width, 50)
 		b.LayoutOrder = order
 		b.ZIndex = 12
 		b.Parent = row
@@ -214,6 +215,36 @@ function Ventana.new(soundId: string)
 		l.TextYAlignment = Enum.TextYAlignment.Center
 		l.Size = UDim2.new(1, -8, 1, 0)
 		l.Position = UDim2.fromOffset(4, 0)
+		if pic then
+			-- el objeto en un recuadro hundido, a la izquierda del texto
+			local well = rect(b, Color3.fromRGB(28, 28, 32))
+			well.Position = UDim2.fromOffset(6, 6)
+			well.Size = UDim2.fromOffset(38, 38)
+			well.ZIndex = 13
+			bevel(well, true)
+			if pic.image then
+				local im = Instance.new("ImageLabel")
+				im.BackgroundTransparency = 1
+				im.Image = pic.image
+				im.ScaleType = Enum.ScaleType.Fit
+				im.Size = UDim2.new(1, -6, 1, -6)
+				im.Position = UDim2.fromOffset(3, 3)
+				im.ZIndex = 15
+				im.ImageTransparency = if enabled then 0 else 0.55
+				im.Parent = well
+			else
+				local bt = text(well, pic.badge or "?", 17, Color3.fromRGB(255, 214, 90), SYS_BOLD)
+				bt.TextXAlignment = Enum.TextXAlignment.Center
+				bt.TextYAlignment = Enum.TextYAlignment.Center
+				bt.Size = UDim2.fromScale(1, 1)
+				bt.ZIndex = 15
+				bt.TextTransparency = if enabled then 0 else 0.55
+			end
+			l.Position = UDim2.fromOffset(48, 0)
+			l.Size = UDim2.new(1, -52, 1, 0)
+			shadow.Position = UDim2.fromOffset(49, 1)
+			shadow.Size = UDim2.new(1, -52, 1, 0)
+		end
 		l.ZIndex = 14
 		-- el recuadro punteado del botón elegido
 		local dot = Instance.new("UIStroke")
@@ -253,12 +284,14 @@ function Ventana.new(soundId: string)
 		msg.Text = table.concat(opts.lines, string.char(10))
 		clearButtons()
 		local n = #opts.options + 1
-		local width = math.floor((W - 30 - (n - 1) * 8) / n)
+		-- el botón de cancelar es más angosto; las opciones se reparten el resto
+		local cancelW = 86
+		local width = math.floor((W - 30 - cancelW - (n - 1) * 8) / math.max(1, n - 1))
 		for i, o in opts.options do
-			local e = makeButton(o.text, o.enabled, i, width)
+			local e = makeButton(o.text, o.enabled, i, width, o.pic)
 			e.index = i
 		end
-		local c = makeButton(opts.cancel, true, 99, width)
+		local c = makeButton(opts.cancel, true, 99, cancelW)
 		c.cancel = true
 		focus = 1
 		for _, g in ghosts do
