@@ -1,14 +1,17 @@
 -- ─────────────────────────────────────────────────────────────
 -- MENÚ PRINCIPAL
---   JUGAR · OPCIONES (idioma) · TOP RANKINGS (mundial, semanal, tus pasos)
---   · DONACIONES (de 1 a 1.000.000 Robux, y el top de donadores)
--- Se dibuja encima del pasillo (que se ve oscuro detrás) y se maneja con
--- el mouse. Los rankings y las donaciones los atiende el servidor
+--   jugar · opciones (idioma) · rankings (mundial, semanal, tus pasos)
+--   · donaciones (de 1 a 1.000.000 Robux, y el top de donadores)
+-- Estilo: como escrito a máquina sobre el pasillo, sin cajas ni botones
+-- de plantilla. Texto suelto a la izquierda, el pasillo oscuro detrás.
+-- Se maneja con el mouse o con el teclado (↑ ↓ / W S, Enter / E, Esc).
+-- Los rankings y las donaciones los atiende el servidor
 -- (ServerScriptService/Server/Datos).
 -- ─────────────────────────────────────────────────────────────
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local MarketplaceService = game:GetService("MarketplaceService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
@@ -17,16 +20,16 @@ local L = Lang.t
 
 local player = Players.LocalPlayer
 
-local RED = Color3.fromRGB(170, 12, 12)
-local BRIGHT_RED = Color3.fromRGB(230, 40, 40)
-local TEXT = Color3.fromRGB(233, 225, 212)
-local DIM = Color3.fromRGB(150, 140, 130)
-local GOLD = Color3.fromRGB(255, 214, 90)
-local UI_FONT = Font.fromName("RobotoMono")
-local UI_BOLD = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
-local TITLE_FONT = Font.fromEnum(Enum.Font.Creepster)
+-- papel viejo, tinta gastada, una sola gota de rojo
+local PAPER = Color3.fromRGB(222, 214, 196)
+local DIM = Color3.fromRGB(122, 114, 102)
+local FAINT = Color3.fromRGB(78, 72, 64)
+local RED = Color3.fromRGB(150, 18, 18)
+local TYPE = Font.fromEnum(Enum.Font.SpecialElite) -- máquina de escribir
+local MONO = Font.fromName("RobotoMono")
 
 local FILTERS = { 100, 50, 20, 10 }
+local SCREEN_ASPECT = Config.SCREEN_ASPECT or 4 / 3
 
 local Menu = {}
 
@@ -40,42 +43,26 @@ local function thousands(n: number): string
 	return out
 end
 
-local function corner(parent: Instance, r: number)
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, r)
-	c.Parent = parent
-end
-
-local function stroke(parent: Instance, color: Color3, thickness: number, transparency: number): UIStroke
-	local s = Instance.new("UIStroke")
-	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.Color = color
-	s.Thickness = thickness
-	s.Transparency = transparency
-	s.Parent = parent
-	return s
-end
-
-local function text(parent: Instance, key: string?, size: number, color: Color3?): TextLabel
+local function words(parent: Instance, key: string?, size: number, color: Color3?, font: Font?): TextLabel
 	local l = Instance.new("TextLabel")
 	l.BackgroundTransparency = 1
-	l.FontFace = UI_FONT
+	l.FontFace = font or TYPE
 	l.TextSize = size
-	l.TextColor3 = color or TEXT
+	l.TextColor3 = color or PAPER
+	l.TextXAlignment = Enum.TextXAlignment.Left
 	l.Text = if key then L(key) else ""
 	if key and Lang.has(key) then
 		l:SetAttribute("LangKey", key)
 	end
-	l.Size = UDim2.new(1, 0, 0, size + 8)
-	l.TextWrapped = true
+	l.Size = UDim2.new(1, 0, 0, size + 6)
 	l.Parent = parent
 	return l
 end
 
-local function list(parent: Instance, padding: number)
+local function column(parent: Instance, padding: number)
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Vertical
-	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Padding = UDim.new(0, padding)
 	layout.Parent = parent
@@ -86,8 +73,9 @@ function Menu.new(opts)
 	local api = {}
 	local open = true
 	local page = "inicio"
-	local back = {} -- de qué página se vino (para VOLVER)
+	local back = {} -- de qué página se vino (para volver)
 	local remotes = nil
+	local bestSteps = nil
 	task.spawn(function()
 		remotes = ReplicatedStorage:WaitForChild("Remotos", 15)
 	end)
@@ -100,50 +88,71 @@ function Menu.new(opts)
 	gui.DisplayOrder = 50
 	gui.Parent = player:WaitForChild("PlayerGui")
 
+	-- la zona 4:3 del juego (el menú vive adentro, como el HUD)
+	local view = Instance.new("Frame")
+	view.BackgroundTransparency = 1
+	view.ClipsDescendants = true
+	view.Parent = gui
+
+	-- sombra que tapa el lado izquierdo del pasillo, para leer
 	local shade = Instance.new("Frame")
 	shade.BackgroundColor3 = Color3.new(0, 0, 0)
-	shade.BackgroundTransparency = 0.3
 	shade.BorderSizePixel = 0
 	shade.Size = UDim2.fromScale(1, 1)
-	shade.Parent = gui
+	shade.Parent = view
 	local grad = Instance.new("UIGradient")
-	grad.Rotation = 90
 	grad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.2),
-		NumberSequenceKeypoint.new(0.5, 0.55),
-		NumberSequenceKeypoint.new(1, 0.1),
+		NumberSequenceKeypoint.new(0, 0.05),
+		NumberSequenceKeypoint.new(0.45, 0.35),
+		NumberSequenceKeypoint.new(1, 0.75),
 	})
 	grad.Parent = shade
 
-	-- todo se escala con la altura de la pantalla (diseñado para 720 px)
+	-- todo se escala con la altura de la zona (diseñado para 600 px)
 	local root = Instance.new("Frame")
 	root.BackgroundTransparency = 1
-	root.AnchorPoint = Vector2.new(0.5, 0.5)
-	root.Position = UDim2.fromScale(0.5, 0.5)
-	root.Size = UDim2.fromOffset(560, 720)
-	root.Parent = gui
+	root.Size = UDim2.fromOffset(800, 600)
+	root.Parent = view
 	local scale = Instance.new("UIScale")
 	scale.Parent = root
 
-	local title = Instance.new("TextLabel")
-	title.BackgroundTransparency = 1
-	title.FontFace = TITLE_FONT
+	-- título: a máquina, con un fantasma rojo corrido que a veces tiembla
+	local titleGhost = words(root, nil, 64, RED)
+	titleGhost.Text = Config.TITULO
+	titleGhost.TextTransparency = 0.55
+	titleGhost.Position = UDim2.fromOffset(62, 70)
+	titleGhost.Size = UDim2.fromOffset(600, 70)
+	local title = words(root, nil, 64, PAPER)
 	title.Text = Config.TITULO
-	title.TextSize = 104
-	title.TextColor3 = RED
-	title.TextStrokeColor3 = Color3.new(0, 0, 0)
-	title.TextStrokeTransparency = 0.2
-	title.Size = UDim2.new(1, 0, 0, 120)
-	title.Position = UDim2.fromOffset(0, 20)
-	title.Parent = root
+	title.Position = UDim2.fromOffset(60, 68)
+	title.Size = UDim2.fromOffset(600, 70)
+	local subtitle = words(root, "廊下は まだ 続いている", 17, DIM)
+	subtitle.Position = UDim2.fromOffset(64, 140)
+	subtitle.Size = UDim2.fromOffset(600, 22)
 
 	local body = Instance.new("Frame")
 	body.BackgroundTransparency = 1
-	body.Position = UDim2.fromOffset(0, 160)
-	body.Size = UDim2.new(1, 0, 1, -170)
+	body.Position = UDim2.fromOffset(64, 200)
+	body.Size = UDim2.fromOffset(680, 360)
 	body.Parent = root
 
-	local pages = {}
+	-- abajo: cómo se usa y tu récord
+	local help = words(root, "W S  選ぶ    Enter  決定", 13, FAINT, MONO)
+	help.Position = UDim2.fromOffset(64, 560)
+	help.Size = UDim2.fromOffset(400, 18)
+	local best = words(root, nil, 13, FAINT, MONO)
+	best.TextXAlignment = Enum.TextXAlignment.Right
+	best.Position = UDim2.fromOffset(400, 560)
+	best.Size = UDim2.fromOffset(340, 18)
+
+	-- ── Páginas y opciones elegibles ──
+	local pages = {} -- [name] = { frame, items = { {button, label, mark, run, x} }, focus }
+	local order = 0
+	local function nextOrder(): number
+		order += 1
+		return order
+	end
+
 	local function newPage(name: string): Frame
 		local f = Instance.new("Frame")
 		f.Name = name
@@ -151,67 +160,38 @@ function Menu.new(opts)
 		f.Size = UDim2.fromScale(1, 1)
 		f.Visible = false
 		f.Parent = body
-		pages[name] = f
+		pages[name] = { frame = f, items = {}, focus = 1 }
 		return f
 	end
 
-	local order = 0
-	local function nextOrder(): number
-		order += 1
-		return order
-	end
-
-	local function button(parent: Instance, key: string, w: number, h: number, size: number?): TextButton
+	-- una opción: texto suelto; al elegirla aparece una rayita roja y se corre un poco
+	local function item(pageName: string, parent: Instance, key: string, size: number, run, width: number?)
+		local p = pages[pageName]
 		local b = Instance.new("TextButton")
 		b.AutoButtonColor = false
-		b.BackgroundColor3 = Color3.fromRGB(12, 8, 8)
-		b.BackgroundTransparency = 0.15
-		b.FontFace = UI_BOLD
-		b.TextSize = size or 24
-		b.TextColor3 = TEXT
-		b.Text = L(key)
-		if Lang.has(key) then
-			b:SetAttribute("LangKey", key)
-		end
-		b.Size = UDim2.fromOffset(w, h)
+		b.BackgroundTransparency = 1
+		b.Text = ""
+		b.Size = UDim2.fromOffset(width or 420, size + 12)
 		b.LayoutOrder = nextOrder()
-		corner(b, 6)
-		local s = stroke(b, RED, 2, 0.55)
-		b.MouseEnter:Connect(function()
-			if b:GetAttribute("Selected") then
-				return
-			end
-			s.Transparency = 0
-			s.Color = BRIGHT_RED
-			b.TextColor3 = Color3.new(1, 1, 1)
-		end)
-		b.MouseLeave:Connect(function()
-			if b:GetAttribute("Selected") then
-				return
-			end
-			s.Transparency = 0.55
-			s.Color = RED
-			b.TextColor3 = TEXT
-		end)
 		b.Parent = parent
-		return b
-	end
-
-	local function setSelected(b: TextButton, on: boolean)
-		b:SetAttribute("Selected", on)
-		local s = b:FindFirstChildOfClass("UIStroke")
-		if s then
-			s.Color = if on then GOLD else RED
-			s.Transparency = if on then 0 else 0.55
-		end
-		b.TextColor3 = if on then GOLD else TEXT
-	end
-
-	local function header(parent: Instance, key: string): TextLabel
-		local h = text(parent, key, 30, BRIGHT_RED)
-		h.FontFace = UI_BOLD
-		h.LayoutOrder = nextOrder()
-		return h
+		local mark = words(b, nil, size, RED)
+		mark.Text = "—"
+		mark.Size = UDim2.fromOffset(size, size + 12)
+		mark.TextTransparency = 1
+		local label = words(b, key, size, DIM)
+		label.Size = UDim2.new(1, -(size + 8), 1, 0)
+		label.Position = UDim2.fromOffset(0, 0)
+		local entry = { button = b, label = label, mark = mark, run = run, x = 0, shift = math.round(size * 1.05) + 8 }
+		table.insert(p.items, entry)
+		local index = #p.items
+		b.MouseEnter:Connect(function()
+			p.focus = index
+		end)
+		b.MouseButton1Click:Connect(function()
+			p.focus = index
+			run()
+		end)
+		return entry
 	end
 
 	local function show(name: string, from: string?)
@@ -219,41 +199,53 @@ function Menu.new(opts)
 			back[name] = from
 		end
 		page = name
-		for n, f in pages do
-			f.Visible = n == name
+		for n, p in pages do
+			p.frame.Visible = n == name
 		end
+		pages[name].focus = 1
 		if api.onShow[name] then
 			api.onShow[name]()
 		end
 	end
 	api.onShow = {}
 
-	local function backButton(parent: Instance, name: string)
-		local b = button(parent, "戻る", 220, 46, 20)
-		b.MouseButton1Click:Connect(function()
-			show(back[name] or "inicio")
-		end)
-		return b
+	local function goBack()
+		if page ~= "inicio" then
+			show(back[page] or "inicio")
+		end
+	end
+
+	local function heading(parent: Instance, key: string): TextLabel
+		local h = words(parent, key, 24, PAPER)
+		h.LayoutOrder = nextOrder()
+		return h
+	end
+
+	local function gap(parent: Instance, h: number)
+		local f = Instance.new("Frame")
+		f.BackgroundTransparency = 1
+		f.Size = UDim2.fromOffset(10, h)
+		f.LayoutOrder = nextOrder()
+		f.Parent = parent
 	end
 
 	-- ── Inicio ──
 	do
 		local p = newPage("inicio")
-		list(p, 14)
-		local play = button(p, "プレイ", 320, 62, 30)
-		play.MouseButton1Click:Connect(function()
+		column(p, 2)
+		item("inicio", p, "プレイ", 30, function()
 			api.close()
 			if opts.onPlay then
 				opts.onPlay()
 			end
 		end)
-		button(p, "オプション", 320, 54).MouseButton1Click:Connect(function()
+		item("inicio", p, "オプション", 22, function()
 			show("opciones", "inicio")
 		end)
-		button(p, "ランキング", 320, 54).MouseButton1Click:Connect(function()
+		item("inicio", p, "ランキング", 22, function()
 			show("rankings", "inicio")
 		end)
-		button(p, "寄付", 320, 54).MouseButton1Click:Connect(function()
+		item("inicio", p, "寄付", 22, function()
 			show("donaciones", "inicio")
 		end)
 	end
@@ -261,49 +253,49 @@ function Menu.new(opts)
 	-- ── Opciones: idioma ──
 	do
 		local p = newPage("opciones")
-		list(p, 12)
-		header(p, "オプション")
-		local sub = text(p, "言語", 20, DIM)
-		sub.LayoutOrder = nextOrder()
-		local langButtons = {}
+		column(p, 2)
+		heading(p, "言語")
+		gap(p, 6)
+		local langItems = {}
 		for _, code in Lang.ORDER do
-			local b = button(p, Lang.NAMES[code], 300, 48, 22)
-			langButtons[code] = b
-			b.MouseButton1Click:Connect(function()
+			local e = item("opciones", p, Lang.NAMES[code], 20, function()
 				Lang.set(code)
 				if remotes then
 					remotes:WaitForChild("Idioma"):FireServer(code)
 				end
 			end)
+			langItems[code] = e
 		end
+		gap(p, 14)
+		item("opciones", p, "戻る", 18, goBack)
+		-- el idioma elegido lleva un puntito
 		local function mark()
-			for code, b in langButtons do
-				setSelected(b, code == Lang.current)
+			for code, e in langItems do
+				e.label.Text = (if code == Lang.current then "● " else "   ") .. Lang.NAMES[code]
 			end
 		end
 		mark()
 		Lang.onChange(mark)
-		backButton(p, "opciones")
 	end
 
 	-- ── Rankings ──
 	do
 		local p = newPage("rankings")
-		list(p, 14)
-		header(p, "ランキング")
-		button(p, "世界トップ", 320, 54).MouseButton1Click:Connect(function()
+		column(p, 2)
+		item("rankings", p, "世界トップ", 22, function()
 			api.showList("mundial", "rankings")
 		end)
-		button(p, "週間トップ", 320, 54).MouseButton1Click:Connect(function()
+		item("rankings", p, "週間トップ", 22, function()
 			api.showList("semanal", "rankings")
 		end)
-		button(p, "あなたの歩数", 320, 54).MouseButton1Click:Connect(function()
+		item("rankings", p, "あなたの歩数", 22, function()
 			show("mios", "rankings")
 		end)
-		backButton(p, "rankings")
+		gap(p, 14)
+		item("rankings", p, "戻る", 18, goBack)
 	end
 
-	-- ── Lista de un top (mundial, semanal o donadores) ──
+	-- ── Pedir un top al servidor ──
 	local cache = {} -- [kind] = { at, res }
 	local function fetch(kind: string, done)
 		local c = cache[kind]
@@ -333,57 +325,50 @@ function Menu.new(opts)
 		return if res.reason == "sin_datos" then L("ゲームが公開されると使えます") else L("接続できなかった。後で試して")
 	end
 
+	-- ── Lista de un top (mundial, semanal o donadores) ──
 	do
 		local p = newPage("lista")
-		list(p, 10)
-		local head = header(p, "世界トップ")
-		local note = text(p, nil, 15, DIM)
+		column(p, 4)
+		local head = heading(p, "世界トップ")
+		local note = words(p, nil, 14, DIM, MONO)
 		note.LayoutOrder = nextOrder()
-		-- filtros: top 100 / 50 / 20 / 10
+		-- filtros: top 100 · 50 · 20 · 10 (en una línea)
 		local chips = Instance.new("Frame")
 		chips.BackgroundTransparency = 1
-		chips.Size = UDim2.fromOffset(500, 36)
+		chips.Size = UDim2.fromOffset(660, 30)
 		chips.LayoutOrder = nextOrder()
 		chips.Parent = p
 		local row = Instance.new("UIListLayout")
 		row.FillDirection = Enum.FillDirection.Horizontal
-		row.HorizontalAlignment = Enum.HorizontalAlignment.Center
-		row.Padding = UDim.new(0, 8)
+		row.Padding = UDim.new(0, 4)
 		row.SortOrder = Enum.SortOrder.LayoutOrder
 		row.Parent = chips
-		local chipButtons = {}
 		local state = { kind = "mundial", limit = 100, res = nil }
+		local chipItems = {}
+
 		local scroll = Instance.new("ScrollingFrame")
-		scroll.BackgroundColor3 = Color3.fromRGB(8, 5, 5)
-		scroll.BackgroundTransparency = 0.25
+		scroll.BackgroundTransparency = 1
 		scroll.BorderSizePixel = 0
-		scroll.Size = UDim2.fromOffset(520, 300)
-		scroll.ScrollBarThickness = 6
-		scroll.ScrollBarImageColor3 = RED
+		scroll.Size = UDim2.fromOffset(560, 210)
+		scroll.ScrollBarThickness = 3
+		scroll.ScrollBarImageColor3 = DIM
 		scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 		scroll.CanvasSize = UDim2.new()
 		scroll.LayoutOrder = nextOrder()
 		scroll.Parent = p
-		corner(scroll, 6)
-		stroke(scroll, RED, 1, 0.6)
-		local rowsLayout = list(scroll, 2)
-		rowsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-		local status = text(scroll, nil, 18, DIM)
-		status.Size = UDim2.new(1, 0, 0, 60)
+		column(scroll, 0)
+		local status = words(scroll, nil, 16, DIM)
 
-		local function clearRows()
+		local function render()
 			for _, c in scroll:GetChildren() do
 				if c:GetAttribute("Fila") then
 					c:Destroy()
 				end
 			end
-		end
-
-		local function render()
-			clearRows()
 			for i, lim in FILTERS do
-				setSelected(chipButtons[i], lim == state.limit)
-				chipButtons[i].Text = L("トップ %d", lim)
+				local e = chipItems[i]
+				e.label.Text = L("トップ %d", lim)
+				e.label:SetAttribute("Fijo", lim == state.limit)
 			end
 			head.Text = L(if state.kind == "mundial" then "世界トップ" elseif state.kind == "semanal" then "週間トップ" else "寄付トップ")
 			note.Text = if state.kind == "semanal" then L("毎週月曜日にリセット") else ""
@@ -405,49 +390,42 @@ function Menu.new(opts)
 					break
 				end
 				local mine = r.id == res.me
+				local color = if mine then PAPER elseif i <= 3 then Color3.fromRGB(200, 190, 170) else DIM
 				local f = Instance.new("Frame")
 				f:SetAttribute("Fila", true)
-				f.BackgroundColor3 = if mine then Color3.fromRGB(60, 40, 0) elseif i % 2 == 0 then Color3.fromRGB(20, 12, 12) else Color3.fromRGB(12, 8, 8)
-				f.BackgroundTransparency = 0.2
-				f.BorderSizePixel = 0
-				f.Size = UDim2.new(1, -8, 0, 30)
+				f.BackgroundTransparency = 1
+				f.Size = UDim2.new(1, -10, 0, 24)
 				f.LayoutOrder = i
 				f.Parent = scroll
-				local color = if i == 1 then GOLD elseif i <= 3 then Color3.fromRGB(220, 200, 170) elseif mine then GOLD else TEXT
-				local rank = text(f, nil, 17, color)
-				rank.Text = "#" .. i
-				rank.TextXAlignment = Enum.TextXAlignment.Left
-				rank.Position = UDim2.fromOffset(10, 0)
-				rank.Size = UDim2.new(0, 60, 1, 0)
-				local name = text(f, nil, 17, color)
-				name.Text = tostring(r.name or "?")
-				name.TextXAlignment = Enum.TextXAlignment.Left
+				local rank = words(f, nil, 16, if i == 1 then RED else color, MONO)
+				rank.Text = string.format("%3d", i)
+				rank.Size = UDim2.new(0, 44, 1, 0)
+				local name = words(f, nil, 17, color)
+				name.Text = (if mine then "› " else "") .. tostring(r.name or "?")
 				name.TextTruncate = Enum.TextTruncate.AtEnd
-				name.TextWrapped = false
-				name.Position = UDim2.fromOffset(70, 0)
+				name.Position = UDim2.fromOffset(56, 0)
 				name.Size = UDim2.new(1, -250, 1, 0)
-				local value = text(f, nil, 17, color)
+				local value = words(f, nil, 16, color, MONO)
 				value.Text = if state.kind == "donadores" then "R$ " .. thousands(r.value) else L("%d 歩", r.value)
 				value.TextXAlignment = Enum.TextXAlignment.Right
 				value.AnchorPoint = Vector2.new(1, 0)
-				value.Position = UDim2.new(1, -10, 0, 0)
-				value.Size = UDim2.new(0, 170, 1, 0)
+				value.Position = UDim2.new(1, 0, 0, 0)
+				value.Size = UDim2.new(0, 190, 1, 0)
 			end
 		end
 
 		for i, lim in FILTERS do
-			local b = button(chips, "トップ %d", 110, 34, 16)
-			b:SetAttribute("LangKey", nil)
-			b.LayoutOrder = i
-			chipButtons[i] = b
-			b.MouseButton1Click:Connect(function()
+			local e = item("lista", chips, "トップ %d", 17, function()
 				state.limit = lim
 				scroll.CanvasPosition = Vector2.zero
 				render()
-			end)
+			end, 130)
+			e.button.LayoutOrder = i
+			e.label:SetAttribute("LangKey", nil)
+			chipItems[i] = e
 		end
-
-		backButton(p, "lista")
+		gap(p, 6)
+		item("lista", p, "戻る", 18, goBack)
 
 		function api.filter(lim: number?)
 			if lim then
@@ -480,34 +458,36 @@ function Menu.new(opts)
 	-- ── Tus pasos ──
 	do
 		local p = newPage("mios")
-		list(p, 12)
-		header(p, "あなたの歩数")
-		local best = text(p, nil, 46, GOLD)
-		best.FontFace = UI_BOLD
-		best.Size = UDim2.new(1, 0, 0, 60)
-		best.LayoutOrder = nextOrder()
-		local bestCap = text(p, "最高記録", 18, DIM)
-		bestCap.LayoutOrder = nextOrder()
-		local week = text(p, nil, 22, TEXT)
+		column(p, 4)
+		heading(p, "あなたの歩数")
+		gap(p, 4)
+		local big = words(p, nil, 52, PAPER)
+		big.Size = UDim2.new(1, 0, 0, 58)
+		big.LayoutOrder = nextOrder()
+		local cap = words(p, "最高記録", 15, DIM, MONO)
+		cap.LayoutOrder = nextOrder()
+		gap(p, 10)
+		local week = words(p, nil, 18, DIM)
 		week.LayoutOrder = nextOrder()
-		local rank = text(p, nil, 22, TEXT)
+		local rank = words(p, nil, 18, DIM)
 		rank.LayoutOrder = nextOrder()
-		local status = text(p, nil, 17, DIM)
+		local status = words(p, nil, 15, DIM, MONO)
 		status.LayoutOrder = nextOrder()
-		backButton(p, "mios")
+		gap(p, 10)
+		item("mios", p, "戻る", 18, goBack)
 
 		local data = nil
 		local function render()
 			if not data then
-				best.Text = "…"
+				big.Text = "…"
 				week.Text = ""
 				rank.Text = ""
 				status.Text = L("読み込み中……")
 				return
 			end
-			best.Text = L("%d 歩", data.best or 0)
-			week.Text = L("今週の最高") .. ":  " .. L("%d 歩", data.week or 0)
-			rank.Text = if data.rank then L("世界順位") .. ":  #" .. data.rank else ""
+			big.Text = thousands(data.best or 0)
+			week.Text = L("今週の最高") .. "   " .. thousands(data.week or 0)
+			rank.Text = if data.rank then L("世界順位") .. "   #" .. data.rank else ""
 			status.Text = if data.ok then "" else reasonText(data)
 		end
 		api.onShow.mios = function()
@@ -553,45 +533,43 @@ function Menu.new(opts)
 	-- ── Donaciones ──
 	do
 		local p = newPage("donaciones")
-		list(p, 10)
-		header(p, "寄付")
-		local sub = text(p, "ゲームを応援する", 20, TEXT)
+		column(p, 2)
+		local sub = words(p, "ゲームを応援する", 18, PAPER)
 		sub.LayoutOrder = nextOrder()
-		local note = text(p, "寄付は任意です。ゲームはずっと無料です", 15, DIM)
+		local note = words(p, "寄付は任意です。ゲームはずっと無料です", 14, DIM, MONO)
 		note.LayoutOrder = nextOrder()
+		gap(p, 8)
+		-- los montos en dos columnas, como una lista escrita a mano
 		local grid = Instance.new("Frame")
 		grid.BackgroundTransparency = 1
-		grid.Size = UDim2.fromOffset(520, 130)
+		grid.Size = UDim2.fromOffset(460, 140)
 		grid.LayoutOrder = nextOrder()
 		grid.Parent = p
 		local g = Instance.new("UIGridLayout")
-		g.CellSize = UDim2.fromOffset(122, 58)
-		g.CellPadding = UDim2.fromOffset(8, 10)
-		g.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		g.CellSize = UDim2.fromOffset(220, 33)
+		g.CellPadding = UDim2.fromOffset(10, 2)
+		g.FillDirection = Enum.FillDirection.Vertical
+		g.FillDirectionMaxCells = 4
 		g.SortOrder = Enum.SortOrder.LayoutOrder
 		g.Parent = grid
-		local status = text(p, nil, 17, GOLD)
-		status.LayoutOrder = nextOrder()
+		local status = words(p, nil, 15, PAPER, MONO)
+		status.LayoutOrder = 10000
 		for i, d in Config.DONACIONES do
-			local b = button(grid, "R$ " .. thousands(d.robux), 122, 58, if d.robux >= 100000 then 17 else 20)
-			b.LayoutOrder = i
-			b.TextColor3 = GOLD
-			b.MouseLeave:Connect(function()
-				b.TextColor3 = GOLD
-			end)
-			b.MouseButton1Click:Connect(function()
+			local e = item("donaciones", grid, "R$ " .. thousands(d.robux), 20, function()
 				if not d.product or d.product == 0 then
 					status.Text = L("ゲームが公開されると使えます")
 					return
 				end
 				status.Text = ""
 				MarketplaceService:PromptProductPurchase(player, d.product)
-			end)
+			end, 220)
+			e.button.LayoutOrder = i
 		end
-		button(p, "寄付トップ", 320, 50, 22).MouseButton1Click:Connect(function()
+		gap(p, 8)
+		item("donaciones", p, "寄付トップ", 20, function()
 			api.showList("donadores", "donaciones")
 		end)
-		backButton(p, "donaciones")
+		item("donaciones", p, "戻る", 18, goBack)
 		api.onShow.donaciones = function()
 			status.Text = ""
 		end
@@ -607,7 +585,11 @@ function Menu.new(opts)
 		end)
 	end
 
-	-- ── Idioma guardado (si el juego está publicado) ──
+	-- ── Lo que se guardó del jugador: idioma y récord ──
+	local function refreshBest()
+		best.Text = if bestSteps and bestSteps > 0 then L("最高  %d 歩", bestSteps) else ""
+	end
+	Lang.onChange(refreshBest)
 	task.spawn(function()
 		local rem = ReplicatedStorage:WaitForChild("Remotos", 15)
 		if not rem then
@@ -616,8 +598,34 @@ function Menu.new(opts)
 		local ok, r = pcall(function()
 			return rem:WaitForChild("Perfil"):InvokeServer()
 		end)
-		if ok and typeof(r) == "table" and typeof(r.lang) == "string" then
-			Lang.set(r.lang)
+		if ok and typeof(r) == "table" then
+			if typeof(r.lang) == "string" then
+				Lang.set(r.lang)
+			end
+			bestSteps = tonumber(r.best)
+			refreshBest()
+		end
+	end)
+
+	-- ── Teclado: ↑ ↓ (o W S) para elegir, Enter / E / Espacio para aceptar, Esc para volver ──
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if not open or processed then
+			return
+		end
+		local k = input.KeyCode
+		local p = pages[page]
+		local n = #p.items
+		if k == Enum.KeyCode.Down or k == Enum.KeyCode.S or k == Enum.KeyCode.Right or k == Enum.KeyCode.D then
+			p.focus = p.focus % n + 1
+		elseif k == Enum.KeyCode.Up or k == Enum.KeyCode.W or k == Enum.KeyCode.Left or k == Enum.KeyCode.A then
+			p.focus = (p.focus - 2) % n + 1
+		elseif k == Enum.KeyCode.Return or k == Enum.KeyCode.KeypadEnter or k == Enum.KeyCode.E or k == Enum.KeyCode.Space then
+			local e = p.items[p.focus]
+			if e then
+				e.run()
+			end
+		elseif k == Enum.KeyCode.Escape or k == Enum.KeyCode.Backspace then
+			goBack()
 		end
 	end)
 
@@ -646,14 +654,18 @@ function Menu.new(opts)
 				ev:FireServer(steps, finished == true)
 			end
 		end
+		if finished and steps > (bestSteps or 0) then
+			bestSteps = steps
+			refreshBest()
+		end
 	end
 
-	-- el título parpadea como una lámpara mala
 	local t0 = os.clock()
-	function api.update(_dt: number)
+	local glitchUntil = 0
+	function api.update(dt: number)
 		-- Modo de prueba: workspace:SetAttribute("PruebaMenu", "opciones")
 		--   páginas: inicio, opciones, rankings, mios, donaciones,
-		--   lista:mundial / lista:semanal / lista:donadores, idioma:es, jugar
+		--   lista:mundial / lista:semanal / lista:donadores, filtro:20, idioma:es, foco:2, jugar
 		local test = workspace:GetAttribute("PruebaMenu")
 		if typeof(test) == "string" then
 			workspace:SetAttribute("PruebaMenu", nil)
@@ -664,6 +676,8 @@ function Menu.new(opts)
 				Lang.set(b)
 			elseif a == "filtro" then
 				api.filter(tonumber(b))
+			elseif a == "foco" then
+				pages[page].focus = tonumber(b) or 1
 			elseif test == "jugar" then
 				api.close()
 				if opts.onPlay then
@@ -673,13 +687,42 @@ function Menu.new(opts)
 				show(test, "inicio")
 			end
 		end
+
+		-- la misma zona 4:3 que el juego
 		local vp = workspace.CurrentCamera.ViewportSize
-		scale.Scale = math.clamp(vp.Y / 760, 0.5, 1.6)
+		local w, h = vp.X, vp.Y
+		if w / h >= SCREEN_ASPECT then
+			w = h * SCREEN_ASPECT
+		else
+			h = w / SCREEN_ASPECT
+		end
+		view.Position = UDim2.fromOffset(math.floor((vp.X - w) / 2), math.floor((vp.Y - h) / 2))
+		view.Size = UDim2.fromOffset(w, h)
+		scale.Scale = h / 600
+
+		-- el título casi quieto; cada tanto el fantasma rojo se corre (como una cinta gastada)
 		local t = os.clock() - t0
-		local flick = if math.random() < 0.04 then 0.6 else 0
-		title.TextTransparency = flick
-		title.Rotation = math.sin(t * 0.7) * 0.6
-		title.TextColor3 = RED:Lerp(BRIGHT_RED, 0.5 + 0.5 * math.sin(t * 2.1))
+		if t > glitchUntil and math.random() < dt * 0.35 then
+			glitchUntil = t + 0.08 + math.random() * 0.12
+		end
+		local glitch = t < glitchUntil
+		titleGhost.Position = if glitch
+			then UDim2.fromOffset(60 + math.random(-6, 6), 68 + math.random(-2, 2))
+			else UDim2.fromOffset(62, 70)
+		titleGhost.TextTransparency = if glitch then 0.2 else 0.62
+		title.TextTransparency = if glitch and math.random() < 0.5 then 0.35 else 0
+		subtitle.TextTransparency = 0.15 + 0.1 * math.sin(t * 0.9)
+
+		-- la opción elegida: más clara, con la rayita roja, corrida a la derecha
+		local p = pages[page]
+		for i, e in p.items do
+			local on = i == p.focus
+			e.x += ((if on then e.shift else 0) - e.x) * math.min(1, dt * 14)
+			e.label.Position = UDim2.fromOffset(math.round(e.x), 0)
+			e.mark.TextTransparency = 1 - math.clamp(e.x / e.shift, 0, 1)
+			-- "Fijo": el filtro del top que está puesto queda claro aunque no esté elegido
+			e.label.TextColor3 = if on or e.label:GetAttribute("Fijo") then PAPER else DIM
+		end
 	end
 
 	show("inicio")
