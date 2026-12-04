@@ -60,10 +60,11 @@ local LOOK_KEYS = {
 	[Enum.KeyCode.D] = { angle = math.pi / 2, row = CY + 1 },
 }
 local heldLookKeys = {}
+local lookAnywhere = { on = false } -- la Devoradora: se puede mirar a los costados aunque haya pared
 
 local function canLook(key: Enum.KeyCode): boolean
 	local look = LOOK_KEYS[key]
-	if look.row == nil then
+	if look.row == nil or lookAnywhere.on then
 		return true
 	end
 	if state.move then
@@ -117,6 +118,9 @@ end
 -- Los gritos de los sustos se cargan al empezar, así suenan en el momento justo
 task.spawn(function()
 	local ids = { Config.BOB.SOUNDS.Susto, Config.CORREDOR.SCARE_SOUND, Config.ASALTADOR.SOUNDS.Grito, Config.ALUCINACION.SOUNDS.Ataque }
+	for _, n in Config.NUEVAS do
+		table.insert(ids, n.SCARE)
+	end
 	-- la puerta y la tienda: así no se ven en blanco al entrar
 	local images = { Config.PUERTA.CARA, Config.PUERTA.HOJA, Config.PUERTA.CERRADA }
 	for _, id in Config.TIENDA.TEXTURES do
@@ -1029,6 +1033,74 @@ end
 	-- Presión de los huecos salteados (se arma después de las entidades)
 	local spawnWaitFactor, spawnChanceFactor, entitySpawnBlocked, updateNichePressure
 	local pressure = { skipped = 0, seen = setmetatable({}, { __mode = "k" }) }
+	-- Entidades nuevas (se arman más abajo)
+	local nuevas = nil
+
+	-- ─────────────────────────────────────────────────────────────
+	-- MONEDAS: una por cada entidad que echás con la luz o frenás con el escudo.
+	-- Se van juntando (no se pierden al morir) para comprar después.
+	-- ─────────────────────────────────────────────────────────────
+	local coins = { count = 0 }
+	do
+		local box = frame(view, BLACK, 0.45)
+		box.AnchorPoint = Vector2.new(1, 0)
+		box.Position = UDim2.new(1, -20, 0, 52)
+		box.Size = UDim2.fromOffset(88, 30)
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = box
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(200, 160, 40)
+		stroke.Transparency = 0.4
+		stroke.Parent = box
+		local icon = Instance.new("ImageLabel")
+		icon.BackgroundTransparency = 1
+		icon.Image = Config.MONEDAS.ICON
+		icon.Size = UDim2.fromOffset(24, 24)
+		icon.Position = UDim2.fromOffset(4, 3)
+		icon.Parent = box
+		local countLabel = label(box, "0", 18)
+		countLabel.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		countLabel.TextColor3 = Color3.fromRGB(255, 214, 90)
+		countLabel.AnchorPoint = Vector2.new(1, 0.5)
+		countLabel.Position = UDim2.new(1, -10, 0.5, 0)
+		local pops = {}
+
+		function coins.add(n: number)
+			coins.count += n
+			countLabel.Text = tostring(coins.count)
+			workspace:SetAttribute("Monedas", coins.count)
+			playSound(Config.MONEDAS.SOUND, 0.7, 1)
+			-- "+1" que sube y se apaga
+			local pop = label(view, "+" .. n, 20)
+			pop.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+			pop.TextColor3 = Color3.fromRGB(255, 220, 100)
+			pop.AnchorPoint = Vector2.new(1, 0)
+			table.insert(pops, { label = pop, at = now() })
+			-- la caja late
+			box.Size = UDim2.fromOffset(100, 34)
+		end
+
+		function coins.visual(show: boolean)
+			box.Visible = show
+			local t = now()
+			for i = #pops, 1, -1 do
+				local p = pops[i]
+				local k = (t - p.at) / 1.2
+				if k >= 1 then
+					p.label:Destroy()
+					table.remove(pops, i)
+				else
+					p.label.Position = UDim2.new(1, -24, 0, 86 - k * 30)
+					p.label.TextTransparency = k * k
+				end
+			end
+			local s0 = box.Size
+			if s0.X.Offset > 88 then
+				box.Size = UDim2.fromOffset(math.max(88, s0.X.Offset - 1), math.max(30, s0.Y.Offset - 0.4))
+			end
+		end
+	end
 
 	-- ─────────────────────────────────────────────────────────────
 	-- BOB (el ojo; STALKER de la web)
@@ -1287,6 +1359,7 @@ end
 			local lit = flashlight.on and flashlight.intensity > 0.5
 			if s.watched and lit then
 				s.fading = true
+				coins.add(1)
 				playSound(BOB.SOUNDS.Desaparecer, 1, 1)
 				return
 			end
@@ -1706,6 +1779,7 @@ end
 			if looking and lit then
 				-- la luz la deshace
 				e.fading = true
+				coins.add(1)
 				e.gaze = 0
 				e.linger = 0
 				playSound(BOB.SOUNDS.Desaparecer, 1, 1)
@@ -2107,7 +2181,8 @@ end
 
 		function hideSideAvailable()
 			local runnerComing = runner ~= nil and not runner.passed
-			if not (runnerComing or freeHideUnlocked()) or state.move or state.hide then
+			local newOneComing = nuevas ~= nil and nuevas.hideAllowed()
+			if not (runnerComing or newOneComing or freeHideUnlocked()) or state.move or state.hide then
 				return nil
 			end
 			for _, key in { Enum.KeyCode.A, Enum.KeyCode.D } do
@@ -2154,7 +2229,7 @@ end
 		end
 
 		function exitNiche(): boolean
-			if not state.hide or state.hide.phase ~= "dentro" or runner then
+			if not state.hide or state.hide.phase ~= "dentro" or runner or (nuevas and nuevas.blockExit()) then
 				return false
 			end
 			state.hide.phase = "saliendo"
@@ -2985,6 +3060,7 @@ end
 				a.caught = true -- lo alumbraste antes de los 5 s: ya no te puede matar
 				a.lit += dt
 				if a.lit >= ASA.LIGHT_NEEDED then
+					coins.add(1)
 					a.phase = "se_va"
 					a.leave = 0
 					if waitSound then
@@ -3085,6 +3161,9 @@ end
 				if e then
 					n += 1
 				end
+			end
+			if nuevas then
+				n += nuevas.count()
 			end
 			return n
 		end
@@ -4186,7 +4265,11 @@ end
 			kid = nil
 			stopHallucination()
 			stopAsaltador()
+			if nuevas then
+				nuevas.stopAll()
+			end
 			table.clear(heldLookKeys)
+			coins.add(1) -- frenaste a una entidad
 			-- que tarden en volver
 			local t = now()
 			nextEntityAt = math.max(nextEntityAt, t + 15)
@@ -4211,20 +4294,26 @@ end
 			signFreeze = nil
 			stopSign()
 			removeCorrMannequin()
+			if nuevas then
+				nuevas.stopAll()
+			end
 			local lines = Config.DEATH_LINES[typeId] or { "廊下に見つかった" }
 			local def = Config.ENTITY_TYPES[typeId]
+			local nueva = Config.NUEVAS[typeId]
 			local duration = if def then def.scareDuration else BOB.SCARE_DURATION
 			if typeId == "corredor" then
 				duration = RUN.SCARE_DURATION
 			elseif typeId == "asaltador" then
 				duration = ASA.SCARE_DURATION
+			elseif nueva then
+				duration = nueva.SCARE_DURATION
 			end
 			gameOver = {
 				at = now(),
 				typeId = typeId,
 				duration = duration,
 				look = if def then def.looks[def.look] else nil,
-				style = if def then def.scareStyle elseif typeId == "corredor" or typeId == "asaltador" then typeId else "ojo",
+				style = if def then def.scareStyle elseif typeId == "corredor" or typeId == "asaltador" then typeId elseif nueva then "nueva" else "ojo",
 				steps = state.step,
 				title = lines[math.random(1, #lines)],
 				sub = Config.DEATH_SUBLINES[math.random(1, #Config.DEATH_SUBLINES)],
@@ -4245,6 +4334,8 @@ end
 			table.clear(heldLookKeys)
 			if def then
 				playSound(def.scareSound, def.scareVolume, 1)
+			elseif nueva then
+				playSound(nueva.SCARE, 1, 1)
 			elseif typeId == "asaltador" then
 				playSound(ASA.SOUNDS.Grito, 1, 1)
 			elseif typeId == "corredor" then
@@ -4271,6 +4362,7 @@ end
 			deathView.Size = view.Size
 			local t = now() - gameOver.at
 			local inScare = t < gameOver.duration
+			scareImg.Rotation = 0 -- (algunos sustos nuevos la giran)
 			deathTitle.Visible = not inScare
 			deathSub.Visible = not inScare
 			deathSteps.Visible = not inScare
@@ -4310,6 +4402,11 @@ end
 				)
 				scareFlash.Visible = math.random() < 0.3
 				showStatic(10, 0.12)
+				return
+			end
+			if inScare and gameOver.style == "nueva" then
+				scareBlack.Visible = false
+				nuevas.drawScare(gameOver, t, scareImg, scareWhite, scareBlack, scareFlash, showStatic)
 				return
 			end
 			if inScare and gameOver.style == "asaltador" then
@@ -4474,6 +4571,11 @@ end
 			end
 			if runner then
 				table.insert(list, { x = runner.x, y = CY + 0.5 })
+			end
+			if nuevas then
+				for _, p in nuevas.positions() do
+					table.insert(list, p)
+				end
 			end
 			return list
 		end
@@ -7122,6 +7224,534 @@ end
 	end)()
 
 	-- ─────────────────────────────────────────────────────────────
+	-- ENTIDADES NUEVAS (solo en Roblox)
+	--  - La Novia: camina hacia vos. Alumbrala 2 s y se deshace.
+	--  - El Colgado: baja colgando adelante. Escondete en un hueco antes de que caiga.
+	--  - El del Hueco: una sonrisa en un hueco de adelante. Alumbrala antes de pasar.
+	--  - El Oyente: viene por detrás. Escondete con la linterna apagada hasta que pase.
+	--  - La Devoradora: todo se apaga; alumbrá hacia donde suena su risa, 3 veces.
+	-- Echar a una con la luz da una moneda.
+	-- ─────────────────────────────────────────────────────────────
+	nuevas = (function()
+		local api = {}
+		local N = Config.NUEVAS
+		local H = Config.WALL_HEIGHT
+		local active = nil -- { id, cfg, phase, t, ... } (una a la vez)
+		local nextAt = {}
+		local hinted = {}
+		for id, cfg in N do
+			nextAt[id] = now() + randomBetween(cfg.COOLDOWN)
+		end
+
+		local function lit(): boolean
+			return flashlight.on and flashlight.intensity > 0.5
+		end
+
+		local function lookingAt(angle: number, tol: number): boolean
+			return state.lookTarget == angle and math.abs(state.lookOffset - angle) < tol
+		end
+
+		-- ── Imagen (una tarjeta que mira a la cámara) ──
+		local card, cardImg = billboardCard("EntidadNueva", Vector2.new(400, 400))
+		cardImg.ScaleType = Enum.ScaleType.Fit
+		local point = soundPoint("EntidadNuevaSonido")
+		local loop = nil
+
+		local function startLoop(id: string)
+			if loop then
+				loop:Destroy()
+			end
+			loop = pointSound(point, id, true)
+			loop:Play()
+		end
+
+		local function stopLoop()
+			if loop then
+				local l = loop
+				loop = nil
+				task.spawn(function()
+					for i = 1, 10 do
+						l.Volume *= 0.6
+						task.wait(0.05)
+					end
+					l:Destroy()
+				end)
+			end
+		end
+
+		local function hint(id: string)
+			if not hinted[id] then
+				hinted[id] = true
+				toast = { text = N[id].HINT, untilTime = now() + 3.5 }
+			end
+		end
+
+		-- se fue (con la luz: moneda)
+		local function finish(banished: boolean)
+			if not active then
+				return
+			end
+			if banished then
+				coins.add(1)
+				playSound(BOB.SOUNDS.Desaparecer, 1, 1)
+			end
+			stopLoop()
+			lookAnywhere.on = false
+			nextAt[active.id] = now() + randomBetween(active.cfg.COOLDOWN) * spawnWaitFactor()
+			active = nil
+			workspace:SetAttribute("NuevaActiva", nil)
+		end
+
+		function api.stopAll()
+			workspace:SetAttribute("NuevaActiva", nil)
+			if active then
+				stopLoop()
+				lookAnywhere.on = false
+				nextAt[active.id] = now() + randomBetween(active.cfg.COOLDOWN)
+				active = nil
+			end
+		end
+
+		function api.count(): number
+			return if active then 1 else 0
+		end
+
+		function api.positions()
+			if not active then
+				return {}
+			end
+			return { { x = active.x or state.x, y = active.y or CY + 0.5 } }
+		end
+
+		-- ¿se puede entrar a un hueco aunque no venga el Corredor?
+		function api.hideAllowed(): boolean
+			return active ~= nil and (active.id == "colgado" or active.id == "oyente")
+		end
+
+		-- ¿hay que quedarse adentro?
+		function api.blockExit(): boolean
+			return active ~= nil
+				and ((active.id == "colgado" and active.phase == "baja") or (active.id == "oyente" and not active.passed))
+		end
+
+		function api.blockWalk(): boolean
+			return active ~= nil and active.id == "devoradora"
+		end
+
+		-- ── Aparecer ──
+		local function freeNiche(cx: number)
+			if not Corridor.isNicheColumn(cx) then
+				return nil
+			end
+			for _, it in items do
+				if not it.picked and it.cellX == cx then
+					return nil
+				end
+			end
+			if (entity and entity.cellX == cx) or (watcher and watcher.cellX == cx) or (asalt and asalt.cellX == cx) then
+				return nil
+			end
+			local left = Corridor.tileAt(cx, CY - 1) ~= "#"
+			local right = Corridor.tileAt(cx, CY + 1) ~= "#"
+			if not left and not right then
+				return nil
+			end
+			local useLeft = left and (not right or math.random() < 0.5)
+			return if useLeft then CY - 1 else CY + 1
+		end
+
+		local function spawn(id: string): boolean
+			local cfg = N[id]
+			local e = { id = id, cfg = cfg, phase = "inicio", t = 0, light = 0 }
+			if id == "novia" then
+				e.x = state.x + cfg.START
+				e.y = CY + 0.5
+				e.phase = "camina"
+			elseif id == "colgado" then
+				e.cellX = math.floor(state.x) + cfg.AHEAD
+				e.x = e.cellX + 0.5
+				e.y = CY + 0.5
+				e.phase = "baja"
+			elseif id == "hueco" then
+				local px = math.floor(state.x)
+				for cx = px + cfg.DISTANCE[1], px + cfg.DISTANCE[2] do
+					local row = freeNiche(cx)
+					if row then
+						e.cellX, e.row = cx, row
+						break
+					end
+				end
+				if not e.cellX then
+					return false
+				end
+				e.x = e.cellX + 0.5
+				e.y = e.row + 0.5
+				e.phase = "espera"
+				e.at = 0
+				e.nextLaugh = now() + 1
+			elseif id == "oyente" then
+				if state.x - cfg.START_BEHIND < 1.5 then
+					return false
+				end
+				e.x = state.x - cfg.START_BEHIND
+				e.y = CY + 0.5
+				e.phase = "viene"
+				e.passed = false
+			elseif id == "devoradora" then
+				e.phase = "inicio"
+				e.round = 0
+				e.x = state.x
+				e.y = CY + 0.5
+				lookAnywhere.on = true
+				table.clear(heldLookKeys)
+				state.move = nil
+			end
+			active = e
+			point.Position = Vector3.new(e.x * C, H / 2, e.y * C)
+			if cfg.SOUNDS.Presencia then
+				startLoop(cfg.SOUNDS.Presencia)
+			end
+			hint(id)
+			return true
+		end
+
+		local function needsLight(id: string): boolean
+			return id == "novia" or id == "hueco" or id == "devoradora"
+		end
+
+		-- ── Cada cuadro ──
+		function api.update(dt: number)
+			-- Modo de prueba: workspace:SetAttribute("PruebaNueva", "novia") -> aparece ya
+			local forced = workspace:GetAttribute("PruebaNueva")
+			if typeof(forced) == "string" then
+				workspace:SetAttribute("PruebaNueva", nil)
+				api.stopAll()
+				if N[forced] then
+					spawn(forced)
+					workspace:SetAttribute("PruebaNuevaEn", if active then string.format("%.1f", active.x) else "no pudo")
+				end
+			end
+			local t = now()
+			if not active then
+				if gameMode ~= "pasillo" or state.move or state.hide or entitySpawnBlocked() or runner or corrMannequin or sign then
+					return
+				end
+				for _, id in Config.NUEVAS_ORDER do
+					local cfg = N[id]
+					if state.step >= cfg.MIN_STEPS and t >= nextAt[id] and (not needsLight(id) or has("linterna")) then
+						if not spawn(id) then
+							nextAt[id] = t + 3
+						end
+						return
+					end
+				end
+				return
+			end
+			local e = active
+			local cfg = e.cfg
+			e.t += dt
+			workspace:SetAttribute("NuevaActiva", e.id .. " " .. e.phase) -- (para ver en Studio)
+			local dist = math.abs(e.x - state.x)
+			if loop and loop.Looped then
+				local closeness = math.clamp(1 - dist / 14, 0, 1)
+				loop.Volume = 0.15 + 0.85 * closeness * closeness
+				point.Position = Vector3.new(e.x * C, H / 2, e.y * C)
+			end
+
+			if e.id == "novia" then
+				if e.phase == "se_va" then
+					if e.t > 0.8 then
+						finish(true)
+					end
+					return
+				end
+				local beingLit = lit() and lookingAt(0, 0.25) and e.x > state.x and dist < cfg.LIGHT_RANGE
+				if beingLit then
+					e.light += dt
+					if e.light >= cfg.LIGHT_NEEDED then
+						e.phase = "se_va"
+						e.t = 0
+						return
+					end
+				else
+					e.light = math.max(0, e.light - dt * 0.5)
+					e.x -= (cfg.SPEED + getTension() * 0.3) * dt -- la luz la frena
+				end
+				if e.x - state.x <= cfg.KILL then
+					killPlayer("novia")
+				end
+			elseif e.id == "colgado" then
+				if e.phase == "se_va" then
+					if e.t > 1.5 then
+						finish(false)
+					end
+					return
+				end
+				local under = math.floor(state.x) >= e.cellX
+				if e.t >= cfg.WARN or under then
+					if isPlayerHidden() then
+						-- cae, no te encuentra y se va riendo
+						e.phase = "se_va"
+						e.t = 0
+						playSound(cfg.SOUNDS.Risa, 0.8, 0.9)
+						stopLoop()
+					else
+						killPlayer("colgado")
+					end
+				end
+			elseif e.id == "hueco" then
+				if e.phase == "se_va" then
+					if e.t > 0.6 then
+						finish(true)
+					end
+					return
+				end
+				if t >= e.nextLaugh then
+					local list = cfg.SOUNDS.Risas
+					pointOneShot(point, list[math.random(1, #list)], math.clamp(1 - dist / 10, 0.15, 1))
+					e.nextLaugh = t + 2 + math.random() * 2.5
+				end
+				local px = math.floor(state.x)
+				if px > e.cellX then
+					killPlayer("hueco") -- pasaste de largo
+					return
+				end
+				if state.hide and state.hide.cellX == e.cellX and state.hide.row == e.row then
+					killPlayer("hueco")
+					return
+				end
+				if px == e.cellX and not state.move then
+					e.at += dt
+					local side = LOOK_KEYS[if e.row < CY then Enum.KeyCode.A else Enum.KeyCode.D].angle
+					if lit() and lookingAt(side, 0.35) then
+						e.light += dt
+						if e.light >= cfg.LIGHT_NEEDED then
+							e.phase = "se_va"
+							e.t = 0
+							return
+						end
+					end
+					if e.at >= cfg.GRAB_TIME then
+						killPlayer("hueco")
+					end
+				end
+			elseif e.id == "oyente" then
+				e.x += cfg.SPEED * dt
+				if not e.passed and e.x >= state.x - 0.4 then
+					if isPlayerHidden() and not flashlight.on then
+						e.passed = true
+						pointOneShot(point, cfg.SOUNDS.Pasa, 1)
+					else
+						killPlayer("oyente")
+						return
+					end
+				end
+				if e.passed and e.x > state.x + 10 then
+					finish(false)
+				end
+			elseif e.id == "devoradora" then
+				e.x = state.x
+				if e.phase == "inicio" then
+					if e.t >= 1.5 then
+						e.phase = "pausa"
+						e.t = 0
+						e.wait = randomBetween(cfg.GAP)
+					end
+				elseif e.phase == "pausa" then
+					if e.t >= e.wait then
+						e.phase = "aparece"
+						e.t = 0
+						e.side = if math.random() < 0.5 then -1 else 1
+						e.y = CY + 0.5 + e.side * 0.45
+						point.Position = Vector3.new(state.x * C, H / 2, (CY + 0.5 + e.side) * C)
+						pointOneShot(point, cfg.SOUNDS.Aparece, 1)
+					end
+				elseif e.phase == "aparece" then
+					local angle = LOOK_KEYS[if e.side < 0 then Enum.KeyCode.A else Enum.KeyCode.D].angle
+					if lit() and lookingAt(angle, 0.35) then
+						e.round += 1
+						playSound(BOB.SOUNDS.Desaparecer, 0.7, 1.3)
+						if e.round >= cfg.ROUNDS then
+							finish(true)
+							return
+						end
+						e.phase = "pausa"
+						e.t = 0
+						e.wait = randomBetween(cfg.GAP)
+					elseif e.t >= cfg.REACT then
+						killPlayer("devoradora")
+					end
+				end
+			end
+		end
+
+		-- ── Pantalla y tarjeta ──
+		local dg = screenGui("Devoradora", 2)
+		local dv = frame(dg, BLACK, 0.45)
+		dg.Enabled = false
+
+		function api.visual()
+			local e = active
+			dg.Enabled = e ~= nil and e.id == "devoradora" and not gameOver
+			if dg.Enabled then
+				dv.Position = view.Position
+				dv.Size = view.Size
+				dv.BackgroundTransparency = if e.phase == "inicio" then 1 - 0.55 * math.min(1, e.t / 1.5) else 0.45
+			end
+			if not e or gameOver then
+				card.Parent = nil
+				return
+			end
+			local cfg = e.cfg
+			local hgt = cfg.HEIGHT * H
+			local w = hgt * cfg.ASPECT
+			local visible = true
+			local y = hgt / 2
+			local pos
+			local shake = 0
+			cardImg.Rotation = 0
+			cardImg.ImageTransparency = 0
+			if e.id == "novia" then
+				y = hgt / 2 + math.sin(now() * 2) * 0.1
+				if e.phase == "se_va" then
+					cardImg.ImageTransparency = math.min(1, e.t / 0.8)
+					shake = 0.3
+				elseif e.light > 0 then
+					shake = 0.15 * e.light
+					cardImg.ImageTransparency = if math.random() < 0.25 then 0.5 else 0
+				end
+				pos = Vector3.new(e.x * C, y, (CY + 0.5) * C)
+			elseif e.id == "colgado" then
+				-- cabeza abajo, colgando y balanceándose; baja de a poco
+				cardImg.Rotation = 180 + math.sin(now() * 1.7) * 8
+				local k = if e.phase == "baja" then math.min(1, e.t / cfg.WARN) else 1
+				-- de arriba de las paredes hasta que la cabeza queda a la altura de tus ojos
+				y = if e.phase == "se_va" then hgt / 2 - math.min(1, e.t / 0.25) * hgt * 0.5 else H * (1.7 - 1.45 * k) + hgt / 2
+				if e.phase == "se_va" then
+					cardImg.ImageTransparency = math.clamp((e.t - 0.6) / 0.8, 0, 1)
+				end
+				pos = Vector3.new(e.x * C, y, (CY + 0.5) * C)
+			elseif e.id == "hueco" then
+				y = Config.EYE_HEIGHT * 0.7
+				if e.phase == "se_va" then
+					cardImg.ImageTransparency = math.min(1, e.t / 0.6)
+					shake = 0.4
+				elseif e.light > 0 then
+					shake = 0.2
+				end
+				pos = Vector3.new(e.x * C, y, (e.row + 0.5) * C)
+			elseif e.id == "oyente" then
+				y = Config.EYE_HEIGHT + math.sin(now() * 1.3) * 0.15
+				pos = Vector3.new(e.x * C, y, (CY + 0.5) * C)
+			elseif e.id == "devoradora" then
+				visible = e.phase == "aparece"
+				y = Config.EYE_HEIGHT
+				pos = Vector3.new((state.x + 0.25) * C, y, (CY + 0.5 + e.side * 0.42) * C)
+				cardImg.ImageTransparency = if math.random() < 0.12 then 0.6 else 0
+			end
+			if not visible or not pos then
+				card.Parent = nil
+				return
+			end
+			if shake > 0 then
+				pos += Vector3.new((math.random() - 0.5) * shake, (math.random() - 0.5) * shake, (math.random() - 0.5) * shake)
+			end
+			cardImg.Image = cfg.IMAGE
+			card.Size = Vector3.new(w, hgt, 0.05)
+			local camPos = camera.CFrame.Position
+			card.CFrame = CFrame.lookAt(pos, Vector3.new(camPos.X, pos.Y, camPos.Z))
+			-- la niebla la oscurece un poco (menos que al resto: se la ve venir)
+			local fogCells = Lighting.FogEnd / C
+			local d = math.abs(e.x - state.x)
+			cardImg.ImageColor3 = shadeFor(math.min(0.85, d / fogCells * 0.6))
+			card.Parent = workspace
+		end
+
+		-- ── El susto de cada una (pantalla de muerte) ──
+		function api.drawScare(go, t: number, img: ImageLabel, white: Frame, black: Frame, flash: Frame, showStatic)
+			local cfg = N[go.typeId]
+			img.Image = cfg.IMAGE
+			img.ImageRectSize = Vector2.zero
+			img.ImageRectOffset = Vector2.zero
+			img.ImageColor3 = Color3.new(1, 1, 1)
+			img.Rotation = 0
+			img.Visible = true
+			white.Visible = false
+			black.Visible = false
+			flash.Visible = false
+			local m = math.min(viewW, viewH)
+			local cx, cy = viewW / 2, viewH / 2
+			local size, x, y = m, cx, cy
+			if go.typeId == "novia" then
+				-- viene desde el fondo, de golpe, entre destellos blancos
+				local k = math.min(1, t / 0.35)
+				size = m * (0.3 + 1.6 * k * k)
+				white.Visible = t < 0.06 or math.random() < 0.12
+				local s = 10 * (1 - math.min(1, t / 2))
+				x, y = cx + (math.random() - 0.5) * s, cy + (math.random() - 0.5) * s
+				showStatic(10, 0.12)
+			elseif go.typeId == "colgado" then
+				-- cae desde arriba cabeza abajo y se da vuelta frente a vos
+				local k = math.min(1, t / 0.25)
+				size = m * 1.5
+				y = -size / 2 + (cy + size / 2) * k * k
+				img.Rotation = if t < 0.45 then 180 else 180 * math.max(0, 1 - (t - 0.45) / 0.15)
+				x = cx + (math.random() - 0.5) * 14
+				flash.Visible = math.random() < 0.15
+				showStatic(8, 0.1)
+			elseif go.typeId == "hueco" then
+				-- la sonrisa te agarra desde el costado
+				local side = if (go.side or 1) < 0 then -1 else 1
+				local k = math.min(1, t / 0.2)
+				size = m * 1.7
+				x = cx + side * (1 - k) * viewW * 0.8 + (math.random() - 0.5) * 18
+				y = cy + (math.random() - 0.5) * 18
+				img.Rotation = side * 12 * (1 - k) + (math.random() - 0.5) * 6
+				showStatic(12, 0.15)
+			elseif go.typeId == "oyente" then
+				-- negro... y de golpe los ojos encima
+				if t < 0.25 then
+					img.Visible = false
+					black.Visible = true
+					black.BackgroundTransparency = 0
+					showStatic(0, 0)
+					return
+				end
+				size = m * (1.9 + (t - 0.25) * 0.2)
+				x, y = cx + (math.random() - 0.5) * 6, cy + (math.random() - 0.5) * 6
+				img.ImageColor3 = if math.random() < 0.3 then Color3.fromRGB(255, 120, 120) else Color3.new(1, 1, 1)
+				showStatic(14, 0.15)
+			elseif go.typeId == "devoradora" then
+				-- la oscuridad late y la cara crece con destellos
+				local k = math.min(1, t / 0.5)
+				size = m * (0.6 + 1.4 * k)
+				img.Visible = math.random() > 0.15
+				flash.Visible = math.random() < 0.25
+				x, y = cx + (math.random() - 0.5) * 12, cy + (math.random() - 0.5) * 12
+				showStatic(10, 0.12)
+			end
+			local w = size * cfg.ASPECT
+			img.Size = UDim2.fromOffset(w, size)
+			img.Position = UDim2.fromOffset(x, y)
+			-- al final se apaga en negro
+			if t > cfg.SCARE_DURATION - 0.4 then
+				black.Visible = true
+				black.BackgroundTransparency = 1 - math.min(1, (t - (cfg.SCARE_DURATION - 0.4)) / 0.4)
+			end
+		end
+
+		function api.reset()
+			api.stopAll()
+			for id, cfg in N do
+				nextAt[id] = now() + randomBetween(cfg.COOLDOWN)
+			end
+			card.Parent = nil
+		end
+
+		return api
+	end)()
+
+	-- ─────────────────────────────────────────────────────────────
 	-- MOVIMIENTO Y CÁMARA
 	-- ─────────────────────────────────────────────────────────────
 	local function startStep()
@@ -7245,6 +7875,7 @@ end
 		shop.reset()
 		shop.resetDoor()
 		events.reset()
+		nuevas.reset()
 		pressure.skipped = 0
 		Corridor.doorPassed = false
 		for cx, model in columns do
@@ -7347,6 +7978,10 @@ end
 			end
 			return
 		end
+		if key == Enum.KeyCode.W and nuevas.blockWalk() then
+			toast = { text = "動けない", untilTime = now() + 1.2 } -- la oscuridad no te deja caminar
+			return
+		end
 		if key == Enum.KeyCode.W and corrMannequin then
 			toast = { text = "道を ふさがれている", untilTime = now() + 1.5 } -- el maniquí bloquea el camino
 			return
@@ -7404,6 +8039,11 @@ end
 		applyWatcherAudio(dt)
 		applyRunnerAudio(dt)
 		leftEar.CFrame = camera.CFrame * CFrame.new(-4, 0, 0)
+		-- Modo de prueba: workspace:SetAttribute("PruebaReiniciar", true) -> vuelve a empezar
+		if workspace:GetAttribute("PruebaReiniciar") then
+			workspace:SetAttribute("PruebaReiniciar", nil)
+			resetGame()
+		end
 		if gameOver then
 			layoutScreen()
 			updateBobVisual()
@@ -7420,6 +8060,8 @@ end
 			updateDoorOverlay()
 			shop.visual()
 			events.update(dt)
+			nuevas.visual()
+			coins.visual(false)
 			updateGameOver()
 			return
 		end
@@ -7441,6 +8083,14 @@ end
 				columns[cx] = nil
 			end
 			updateWorld()
+		end
+		-- Modo de prueba: workspace:SetAttribute("PruebaLinterna", true/false) -> prende o apaga la linterna
+		local lampTest = workspace:GetAttribute("PruebaLinterna")
+		if typeof(lampTest) == "boolean" then
+			workspace:SetAttribute("PruebaLinterna", nil)
+			if lampTest ~= flashlight.on then
+				toggleFlashlight()
+			end
 		end
 		-- Modo de prueba: workspace:SetAttribute("PruebaDar", "linterna") -> te da ese objeto
 		local give = workspace:GetAttribute("PruebaDar")
@@ -7471,6 +8121,7 @@ end
 			updateInventory(dt)
 			mapPanel.Visible = false
 			events.update(dt)
+			coins.visual(true)
 			return
 		end
 		events.test()
@@ -7520,6 +8171,7 @@ end
 		end
 		if not gameOver then
 			updateAsaltador(dt)
+			nuevas.update(dt)
 			updateNichePressure()
 		end
 		if gameOver then
@@ -7540,11 +8192,13 @@ end
 		updateDoorVisual()
 		updateDoorOverlay()
 		shop.visual()
+		nuevas.visual()
 		updateLighting()
 		updateHud()
 		updateInventory(dt)
 		updateMinimap()
 		events.update(dt)
+		coins.visual(true)
 		updateGameOver()
 	end)
 end)()

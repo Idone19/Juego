@@ -661,6 +661,109 @@ Config.AMBIENTE = {
 }
 
 -- ─────────────────────────────────────────────────────────────
+-- ENTIDADES NUEVAS (solo en Roblox). Imágenes y sonidos gratis de la Tienda de
+-- creadores (revisados: sin sangre). Los sonidos de presencia son de Pro Sound
+-- Effects, la librería con licencia que Roblox da para cualquier juego.
+-- ─────────────────────────────────────────────────────────────
+Config.NUEVAS = {
+	-- La Novia: camina hacia vos por el pasillo. Alumbrala 2 s seguidos para deshacerla.
+	novia = {
+		MIN_STEPS = 350,
+		COOLDOWN = { 70, 140 },
+		IMAGE = "rbxassetid://18762040705", -- fantasma con velo (decal 18762040728)
+		HEIGHT = 1.05, -- alto en alturas de pared
+		ASPECT = 1, -- ancho / alto de la imagen
+		START = 11, -- casillas adelante
+		SPEED = 0.8, -- casillas por segundo
+		LIGHT_NEEDED = 2.0,
+		LIGHT_RANGE = 6, -- (más cerca que la oscuridad: hay que verla para alumbrarla)
+		KILL = 0.7,
+		SOUNDS = { Presencia = "rbxassetid://9114170124" }, -- susurros y lamentos (Pro Sound Effects)
+		SCARE = "rbxassetid://79670392047363", -- "Scary Loud Horror Scream"
+		SCARE_DURATION = 2.4,
+		HINT = "……照らして",
+	},
+	-- El Colgado: baja colgando del techo unas casillas adelante. Escondete en un hueco
+	-- antes de que caiga (6 s). Si pasás por debajo, cae enseguida.
+	colgado = {
+		MIN_STEPS = 550,
+		COOLDOWN = { 80, 160 },
+		IMAGE = "rbxassetid://9586201283", -- niña de pelo largo (decal 9586201292)
+		HEIGHT = 3.0,
+		ASPECT = 420 / 256,
+		AHEAD = 3,
+		WARN = 6,
+		SOUNDS = {
+			Presencia = "rbxassetid://9118714001", -- sogas que crujen (Pro Sound Effects)
+			Risa = "rbxassetid://9114571613", -- risita (cuando no te encuentra)
+		},
+		SCARE = "rbxassetid://107706274016838", -- "jumpscare LOUD"
+		SCARE_DURATION = 2.0,
+		HINT = "……隠れて",
+	},
+	-- El del Hueco: una sonrisa espera en un hueco de adelante. Pará a su lado y
+	-- alumbrala 1 s antes de pasar; si pasás de largo o tardás, te agarra.
+	hueco = {
+		MIN_STEPS = 250,
+		COOLDOWN = { 50, 110 },
+		IMAGE = "rbxassetid://1510958380", -- sonrisa de dientes (decal 1510958388)
+		HEIGHT = 0.6,
+		ASPECT = 1,
+		DISTANCE = { 4, 8 },
+		GRAB_TIME = 2.4,
+		LIGHT_NEEDED = 1.0,
+		SOUNDS = { Risas = { "rbxassetid://9114571307", "rbxassetid://9114571613", "rbxassetid://9114571144" } },
+		SCARE = "rbxassetid://116969678101231", -- "Raging Scream Horror"
+		SCARE_DURATION = 2.2,
+		HINT = "……通り過ぎる前に照らして",
+	},
+	-- El Oyente: viene despacio por detrás, respirando. Escondete en un hueco con la
+	-- linterna APAGADA hasta que pase: si ve la luz, te encuentra.
+	oyente = {
+		MIN_STEPS = 800,
+		COOLDOWN = { 90, 180 },
+		IMAGE = "rbxassetid://103604784338335", -- ojos y sonrisa (decal 114420231235202)
+		HEIGHT = 0.7,
+		ASPECT = 1,
+		START_BEHIND = 14,
+		SPEED = 1.5,
+		SOUNDS = {
+			Presencia = "rbxassetid://9120494464", -- respiración lenta y honda (Pro Sound Effects)
+			Pasa = "rbxassetid://9113586280", -- un soplido al pasar
+		},
+		SCARE = "rbxassetid://132287165710104", -- "Monster Jumpscare"
+		SCARE_DURATION = 2.0,
+		HINT = "……隠れて。明かりは消して",
+	},
+	-- La Devoradora: se apaga todo y no podés caminar. Aparece de un lado o del otro
+	-- (se oye su risa): mirá hacia ahí con la linterna en 1,6 s. Tres veces y se va.
+	devoradora = {
+		MIN_STEPS = 650,
+		COOLDOWN = { 80, 160 },
+		IMAGE = "rbxassetid://97223616903339", -- cara de sombra (decal 96879745657235)
+		HEIGHT = 0.9,
+		ASPECT = 1,
+		ROUNDS = 3,
+		REACT = 1.6,
+		GAP = { 1.2, 2.5 },
+		SOUNDS = {
+			Presencia = "rbxassetid://9114353038", -- zumbido oscuro (Pro Sound Effects)
+			Aparece = "rbxassetid://9114571144", -- risita
+		},
+		SCARE = "rbxassetid://139354034524746", -- "HORROR_SCREAM_200"
+		SCARE_DURATION = 2.2,
+		HINT = "……声のする方を照らして",
+	},
+}
+Config.NUEVAS_ORDER = { "hueco", "novia", "colgado", "devoradora", "oyente" }
+
+-- Monedas: una por cada entidad que echás con la luz o frenás con el escudo
+Config.MONEDAS = {
+	ICON = "rbxassetid://89662831669760", -- "Shiny Gold Game Coin Icon" (decal 115455121657197)
+	SOUND = "rbxassetid://130378474223829", -- "Coin Pickup - Daily Sounds" (sintetizado, sin IA)
+}
+
+-- ─────────────────────────────────────────────────────────────
 -- EL CARTEL (desde el paso 1700): luz roja, luz verde. Si avanzás en rojo,
 -- 15 segundos sin poder moverte y una risa horrible.
 -- ─────────────────────────────────────────────────────────────
@@ -703,6 +806,11 @@ Config.DEATH_LINES = {
 	ojo = { "ずっと後ろにいた", "一度も目を離さなかった" },
 	corredor = { "隠れる場所はなかった", "息の音が聞こえた" },
 	asaltador = { "照らすべきだった", "光は遅すぎた" },
+	novia = { "ヴェールの下を見てしまった", "花嫁はあなたを選んだ" },
+	colgado = { "上を見るべきだった", "縄はまだ揺れている" },
+	hueco = { "笑い声は穴の中から", "照らさずに通り過ぎた" },
+	oyente = { "光が見えた", "息を止めるべきだった" },
+	devoradora = { "暗闇に食べられた", "目をそらした" },
 }
 Config.DEATH_SUBLINES = {
 	"誰も探しに来ない。",
