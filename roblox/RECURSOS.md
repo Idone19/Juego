@@ -177,3 +177,32 @@ Todo dibujado o sintetizado por código en la web y grabado/exportado desde ahí
 
 Los objetos 3D de la tienda (góndolas, cajones, mostrador y lo de la trastienda)
 están en `src/shared/ShopData.luau`, exportados de SHOP_OBJECTS / BACK_OBJECTS.
+
+## Paredes especiales y eventos
+
+Imágenes: las paredes de ojos y el círculo de ojos son las hojas de la web achicadas
+(blanco y negro, sin sangre). La pared "help" NO es el GIF de la web (una cara gritando
+sobre rojo): es un dibujo nuevo hecho por código, una silueta sin cara detrás de un vidrio
+empañado. Las frases de la tensión final están en tiza blanca (sin rojo ni chorreaduras).
+Las imágenes se subieron con el MCP de Studio (por eso se llaman "Assistant_..." en el
+inventario). Sonidos: todos sintetizados por código (también el ambiente y los maullidos,
+que en la web son grabaciones); la voz 危ない/危険 se muestra como texto.
+
+| Archivo | ID |
+|---|---|
+| ojos_hoja.png | 125811659152756 |
+| circulo_hoja1 / 2 | 75465504703675, 93348931387067 |
+| help_hoja / help_grietas / help_rota | 123543727794297, 131486946060152, 135806927403105 |
+| gatito_pared.png | 97048896798172 |
+| advertencia.png (dibujada por código) | 112646004017455 |
+| frases_hoja1..3 | 124735703407624, 105438276652262, 122707054966248 |
+| circulo_zumbido / parpadeo1..3 | 82799335904515 / 96186492490174, 134376563054827, 126393095421137 |
+| golpe_vidrio1..3 | 94070671758839, 133250880927643, 87740389590422 |
+| vidrio_raja1..2 / vidrio_estalla / respiracion_agujero | 138546126362327, 72449011819529 / 115367410163519 / 123227279636839 |
+| maullido1..5 | 118143670176280, 115709912603395, 123876455920187, 101127945821387, 125050430534007 |
+| temblor / aviso_golpe | 119449908824896 / 95485651133730 |
+| tension_baja / tension_alta / latido | 116731183609051 / 98129288396683 / 121869414728922 |
+| susurro1..4 | 70542448283218, 134582530168797, 78557556791790, 86134568822216 |
+| tension_golpe1..2 | 106946202663463, 127996402585267 |
+| bateria_aviso / lista / vacia | 111016794580548, 72878229316533, 126245375930233 |
+| amb_cueva / viento / silbido / fondo | 71485031514866, 101375413294785, 92899747570977, 101395301904397 |

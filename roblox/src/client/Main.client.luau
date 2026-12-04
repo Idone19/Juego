@@ -164,6 +164,10 @@ world.Parent = workspace
 
 local columns = {}
 local doorHooks = { build = nil } -- la celda 'D' (la puerta del paso 1000) la arma el juego más abajo
+-- Las paredes especiales (ojos, círculo de ojos, "help", gatito) las decide el juego más
+-- abajo; wallParts guarda la pieza de cada bloque de pared construido (clave cx * 10 + cy)
+local wallHooks = { decorate = nil }
+local wallParts = {}
 
 local function makePart(parent: Instance, size: Vector3, pos: Vector3, color: Color3): Part
 	local p = Instance.new("Part")
@@ -255,7 +259,10 @@ local function buildColumn(cx: number)
 			if touches then
 				local color = if cy == CY - 1 or cy == CY + 1 then Config.COLORS.ParedCostado else Config.COLORS.Pared
 				local wall = makePart(model, Vector3.new(C, Config.WALL_HEIGHT, C), Vector3.new(x, Config.WALL_HEIGHT / 2, z), color)
-				decorateWall(wall, cx, cy)
+				wallParts[cx * 10 + cy] = wall
+				if not (wallHooks.decorate and wallHooks.decorate(wall, cx, cy)) then
+					decorateWall(wall, cx, cy)
+				end
 			end
 		end
 	end
@@ -295,8 +302,17 @@ hum.Looped = true
 hum.Volume = 0
 hum.Parent = camera
 
+-- La batería (después de los 1000 pasos) la maneja el juego más abajo
+local battery = { canTurnOn = function(): boolean
+	return true
+end, deny = function() end }
+
 local function toggleFlashlight()
 	if not has("linterna") then
+		return
+	end
+	if not flashlight.on and not battery.canTurnOn() then
+		battery.deny() -- clic seco: no hay batería
 		return
 	end
 	flashlight.on = not flashlight.on
@@ -1034,8 +1050,8 @@ end
 
 		function calmZone(): boolean
 			-- cerca de la puerta de la tienda (y en la tienda) no aparecen entidades
-			if gameMode == "tienda" or transition then
-				return true
+			if gameMode == "tienda" or transition or workspace:GetAttribute("PruebaCalma") then
+				return true -- (PruebaCalma: modo de prueba sin entidades)
 			end
 			return not Corridor.doorPassed and state.x > Config.DOOR_COL - Config.SHOP_CALM_COLUMNS
 		end
@@ -5807,6 +5823,1155 @@ end
 	end -- puerta y tienda
 
 	-- ─────────────────────────────────────────────────────────────
+	-- PAREDES ESPECIALES Y EVENTOS
+	--  - Ojos animados en bloques de pared (desde el paso 300, cada vez más).
+	--  - Huecos con el círculo de ojos (desde el paso 250): zumbido y parpadeos.
+	--  - Pared "help" (desde el paso 1100): una silueta golpea un vidrio empañado;
+	--    rarísimo: el vidrio se raja golpe a golpe y estalla.
+	--  - Pared del gatito bebé (casi nunca): maúlla sin parar.
+	--  - Temblor (paso 1600 seguro, después de vez en cuando).
+	--  - Tensión final (pasos 950 a 1000): frases en las paredes, mensajes que
+	--    destellan, zumbido, latidos y susurros.
+	--  - Aviso cuando hay 4 entidades o más a la vez.
+	--  - Batería de la linterna (después de los 1000 pasos).
+	--  - Sonido ambiente (todo el juego).
+	-- Todo dibujado o sintetizado por código; nada con sangre.
+	-- ─────────────────────────────────────────────────────────────
+	local events = (function()
+		local api = {}
+		local H = Config.WALL_HEIGHT
+		local OJ, CI, HE, GA = Config.OJOS, Config.CIRCULO, Config.HELP, Config.GATITO
+		local TE, TN, AV, BA = Config.TEMBLOR, Config.TENSION, Config.AVISO, Config.BATERIA
+		local hash = Corridor.hash
+		local stepCol = Corridor.stepToColumn
+
+		local function stepOfColumn(cx: number): number
+			return if cx <= Config.DOOR_COL then cx - 1.5 else cx - 3.5
+		end
+
+		local function tile(cx: number, cy: number): string
+			return Corridor.tileAt(cx, cy)
+		end
+
+		-- ── ¿Qué hay en cada bloque de pared? ──
+		local helpStartCol = stepCol(HE.START_STEP)
+		local helpFixed = nil
+		local function helpGuaranteed()
+			if helpFixed then
+				return helpFixed
+			end
+			for cx = helpStartCol + 2, helpStartCol + 11 do
+				for _, row in { CY - 1, CY + 1 } do
+					if tile(cx, row) == "#" then
+						helpFixed = { x = cx, y = row }
+						return helpFixed
+					end
+				end
+			end
+			return nil
+		end
+
+		local circleStartCol = stepCol(CI.START_STEP)
+		local function isCircleNiche(cx: number, row: number): boolean
+			if cx < circleStartCol or tile(cx, row) == "#" then
+				return false
+			end
+			return hash(cx * 31 + row * 7, 93) < CI.CHANCE
+		end
+
+		local function isCircleWall(cx: number, cy: number): boolean
+			for _, row in { CY - 1, CY + 1 } do
+				local back = row + (if row < CY then -1 else 1)
+				if cy == back and isCircleNiche(cx, row) then
+					return true
+				end
+				if cy == row and (isCircleNiche(cx - 1, row) or isCircleNiche(cx + 1, row)) then
+					return true
+				end
+			end
+			return false
+		end
+
+		local function isHelpWall(cx: number, cy: number): boolean
+			if cx < helpStartCol then
+				return false
+			end
+			local g = helpGuaranteed()
+			if g and g.x == cx and g.y == cy then
+				return true
+			end
+			return hash(cx * 17 + cy * 29, 51) < HE.CHANCE
+		end
+
+		local function isCatWall(cx: number, cy: number): boolean
+			return hash(cx * 19 + cy * 23, 77) < GA.CHANCE
+		end
+
+		local function eyesChance(cx: number): number
+			local step = stepOfColumn(cx)
+			if step < OJ.START_STEP then
+				return 0
+			end
+			local p = math.min(1, (step - OJ.START_STEP) / OJ.CHANCE_RAMP)
+			return OJ.CHANCE_START + (OJ.CHANCE_MAX - OJ.CHANCE_START) * p
+		end
+
+		local function wallKind(cx: number, cy: number): string?
+			if isHelpWall(cx, cy) then
+				return "help"
+			elseif isCircleWall(cx, cy) then
+				return "circulo"
+			elseif isCatWall(cx, cy) then
+				return "gatito"
+			elseif hash(cx * 13 + cy * 5, 7) < eyesChance(cx) then
+				return "ojos"
+			end
+			return nil
+		end
+
+		-- ── Paredes animadas: una SurfaceGui por cara que da al pasillo ──
+		local FACES = {
+			{ Enum.NormalId.Back, 0, 1 },
+			{ Enum.NormalId.Front, 0, -1 },
+			{ Enum.NormalId.Right, 1, 0 },
+			{ Enum.NormalId.Left, -1, 0 },
+		}
+		local animated = {} -- [part] = { kind, cx, cy, labels = { { img, cracks, dark } } }
+		local helpBreak = nil -- { x, y, phase, t, knocks, clock, frame, breathed }
+
+		local function faceGui(part: Part, face: Enum.NormalId, image: string)
+			local g = Instance.new("SurfaceGui")
+			g.Face = face
+			g.LightInfluence = 1
+			g.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+			g.CanvasSize = Vector2.new(500, 200)
+			g.Parent = part
+			local img = Instance.new("ImageLabel")
+			img.BackgroundTransparency = 1
+			img.BorderSizePixel = 0
+			img.Size = UDim2.fromScale(1, 1)
+			img.Image = image
+			img.Parent = g
+			return g, img
+		end
+
+		wallHooks.decorate = function(part: Part, cx: number, cy: number): boolean
+			local kind = wallKind(cx, cy)
+			if not kind then
+				return false
+			end
+			local entry = { kind = kind, cx = cx, cy = cy, labels = {} }
+			for _, f in FACES do
+				if tile(cx + f[2], cy + f[3]) == "." then
+					if kind == "gatito" then
+						local d = Instance.new("Decal")
+						d.Texture = GA.IMAGE
+						d.Face = f[1]
+						d.Parent = part
+					else
+						local image = if kind == "ojos" then OJ.IMAGE elseif kind == "circulo" then CI.IMAGES[1] else HE.IMAGE
+						local g, img = faceGui(part, f[1], image)
+						local l = { img = img }
+						if kind == "help" then
+							local cracks = Instance.new("ImageLabel")
+							cracks.BackgroundTransparency = 1
+							cracks.Size = UDim2.fromScale(1, 1)
+							cracks.Image = HE.GRIETAS
+							cracks.ImageRectSize = Vector2.new(HE.SHEET.w, HE.SHEET.h)
+							cracks.Visible = false
+							cracks.ZIndex = 2
+							cracks.Parent = g
+							local dark = Instance.new("Frame")
+							dark.BackgroundColor3 = Color3.new(0, 0, 0)
+							dark.BackgroundTransparency = 1
+							dark.BorderSizePixel = 0
+							dark.Size = UDim2.fromScale(1, 1)
+							dark.ZIndex = 3
+							dark.Parent = g
+							l.cracks = cracks
+							l.dark = dark
+						end
+						table.insert(entry.labels, l)
+					end
+				end
+			end
+			if kind ~= "gatito" then
+				animated[part] = entry
+			end
+			return true
+		end
+
+		local lastFrames = {}
+		local function updateAnimatedWalls()
+			local t = now()
+			local fo = math.floor(t * 1000 / OJ.SHEET.frameMs) % OJ.SHEET.frames
+			local fc = math.floor(t * 1000 / CI.FRAME_MS) % CI.FRAMES
+			local fh = math.floor(t * 1000 / HE.SHEET.frameMs) % HE.SHEET.frames
+			local changed = fo ~= lastFrames.o or fc ~= lastFrames.c or fh ~= lastFrames.h
+			lastFrames.o, lastFrames.c, lastFrames.h = fo, fc, fh
+			for part, e in animated do
+				if not part.Parent then
+					animated[part] = nil
+					continue
+				end
+				local isBreak = helpBreak ~= nil and e.kind == "help" and helpBreak.x == e.cx and helpBreak.y == e.cy
+				if not changed and not isBreak then
+					continue
+				end
+				for _, l in e.labels do
+					if e.kind == "ojos" then
+						l.img.ImageRectSize = Vector2.new(OJ.SHEET.w, OJ.SHEET.h)
+						l.img.ImageRectOffset = Vector2.new((fo % OJ.SHEET.columns) * OJ.SHEET.w, math.floor(fo / OJ.SHEET.columns) * OJ.SHEET.h)
+					elseif e.kind == "circulo" then
+						local k = fc % 16
+						l.img.Image = CI.IMAGES[if fc < 16 then 1 else 2]
+						l.img.ImageRectSize = Vector2.new(256, 256)
+						l.img.ImageRectOffset = Vector2.new((k % 4) * 256, math.floor(k / 4) * 256)
+					elseif isBreak then
+						local b = helpBreak
+						if b.phase == "golpes" then
+							l.img.Image = HE.IMAGE
+							l.img.ImageRectSize = Vector2.new(HE.SHEET.w, HE.SHEET.h)
+							l.img.ImageRectOffset = Vector2.new(math.max(0, b.frame) * HE.SHEET.w, 0)
+							local stage = math.min(4, math.ceil(b.knocks / HE.BREAK_KNOCKS * 4))
+							l.cracks.Visible = stage > 0
+							l.cracks.ImageRectOffset = Vector2.new(math.max(0, stage - 1) * HE.SHEET.w, 0)
+						else
+							-- sin el vidrio: la figura quieta, cada vez más oscura
+							l.img.Image = HE.ROTA
+							l.img.ImageRectSize = Vector2.zero
+							l.img.ImageRectOffset = Vector2.zero
+							l.cracks.Visible = false
+							l.dark.BackgroundTransparency = 1 - (0.15 + math.min(0.55, b.t * 0.05))
+						end
+					else
+						l.img.ImageRectSize = Vector2.new(HE.SHEET.w, HE.SHEET.h)
+						l.img.ImageRectOffset = Vector2.new(fh * HE.SHEET.w, 0)
+					end
+				end
+			end
+			return fh
+		end
+
+		-- ── Sonidos que salen de un lugar ──
+		local helpPoint = soundPoint("GolpesHelp")
+		local catPoint = soundPoint("Gatito")
+		local rightEar = soundPoint("OidoDerecho")
+
+		local function cellWorld(x: number, y: number): Vector3
+			return Vector3.new(x * C, H / 2, y * C)
+		end
+
+		local function nearestWall(test, range: number)
+			local px = math.floor(state.x)
+			local best, bestD = nil, math.huge
+			for cx = px - range, px + range do
+				for cy = 0, Config.MAP_H - 1 do
+					if tile(cx, cy) == "#" and test(cx, cy) then
+						local d = math.sqrt((cx + 0.5 - state.x) ^ 2 + (cy + 0.5 - state.y) ^ 2)
+						if d < bestD then
+							best, bestD = { x = cx, y = cy }, d
+						end
+					end
+				end
+			end
+			return best, bestD
+		end
+
+		-- ── El círculo de ojos: zumbido disonante y parpadeos húmedos ──
+		local circleLoop = Instance.new("Sound")
+		circleLoop.SoundId = CI.SOUNDS.Zumbido
+		circleLoop.Looped = true
+		circleLoop.Volume = 0
+		circleLoop.Parent = camera
+		local circle = { level = 0, nextBlink = 0 }
+
+		local function updateCircleAudio(dt: number, active: boolean)
+			local target = 0
+			if active then
+				local px = math.floor(state.x)
+				local best = math.huge
+				for cx = px - CI.HEAR, px + CI.HEAR do
+					for _, row in { CY - 1, CY + 1 } do
+						if isCircleNiche(cx, row) then
+							best = math.min(best, math.abs(cx + 0.5 - state.x))
+						end
+					end
+				end
+				if best < CI.HEAR then
+					target = (1 - best / CI.HEAR) ^ 1.5 * 0.8
+					if state.lookTarget ~= 0 and best < 1.5 then
+						target = math.min(1, target * 1.6) -- mirándolos de frente
+					end
+				end
+			end
+			circle.level = approach(circle.level, target, 0.35, dt)
+			circleLoop.Volume = circle.level / CI.SOUNDS.ZUMBIDO_K
+			if circle.level > 0.002 and not circleLoop.IsPlaying then
+				circleLoop:Play()
+			elseif circle.level <= 0.002 and circleLoop.IsPlaying then
+				circleLoop:Stop()
+			end
+			local t = now()
+			if target > 0.05 and t >= circle.nextBlink then
+				local burst = math.random(1, 4)
+				local at = 0.02
+				for _ = 1, burst do
+					local list = CI.SOUNDS.Parpadeos
+					local id = list[math.random(1, #list)]
+					local vol = circle.level / CI.SOUNDS.PARPADEO_K * (0.8 + math.random() * 0.4)
+					task.delay(at, function()
+						playSound(id, vol, 1)
+					end)
+					at += 0.05 + math.random() * 0.07
+				end
+				circle.nextBlink = t + 0.25 + math.random() * (1.6 - target)
+			end
+		end
+
+		-- ── Pared "help": golpes al ritmo del puño, y (rarísimo) el vidrio que estalla ──
+		local lastHelpFrame = -1
+		local helpRolled = {}
+		local helpCheckAt = 0
+		local shards = {}
+		local shardFolder = Instance.new("Folder")
+		shardFolder.Name = "Vidrios"
+		shardFolder.Parent = workspace
+
+		local function knock(volume: number, pos: Vector3)
+			if volume <= 0.01 then
+				return
+			end
+			helpPoint.Position = pos
+			local list = HE.SOUNDS.Golpes
+			pointOneShot(helpPoint, list[math.random(1, #list)], volume * (0.75 + math.random() * 0.4))
+		end
+
+		local function spawnShards(b)
+			local dir = if b.y < CY then 1 else -1 -- hacia el pasillo
+			local face = if b.y < CY then b.y + 1 else b.y
+			for i = 1, 40 do
+				local big = i <= 8
+				local size = (if big then 0.07 + math.random() * 0.07 else 0.015 + math.random() * 0.04) * H
+				local p = makePart(shardFolder, Vector3.new(size, size * 0.8, 0.03), Vector3.zero, Color3.fromRGB(205, 225, 235))
+				p.Transparency = 0.45
+				p.Material = Enum.Material.Glass
+				local pos = Vector3.new((b.x + 0.05 + math.random() * 0.9) * C, (0.08 + math.random() * 0.85) * H, (face + dir * 0.01) * C)
+				table.insert(shards, {
+					part = p,
+					pos = pos,
+					vel = Vector3.new(
+						(math.random() - 0.5) * (if big then 0.2 else 0.9) * C,
+						if big then 0 else math.random() * 0.9 * H,
+						dir * (if big then 0.05 + math.random() * 0.25 else 0.5 + math.random() * 1.8) * C
+					),
+					rot = Vector3.new(math.random() * 6, math.random() * 6, math.random() * 6),
+					spin = (math.random() - 0.5) * (if big then 4 else 16),
+					landed = false,
+				})
+			end
+		end
+
+		local function updateShards(dt: number)
+			for i = #shards, 1, -1 do
+				local s = shards[i]
+				if not s.part.Parent then
+					table.remove(shards, i)
+					continue
+				end
+				if s.pos.X < (state.x - 40) * C then
+					s.part:Destroy()
+					table.remove(shards, i)
+					continue
+				end
+				if not s.landed then
+					s.vel -= Vector3.new(0, 5.5 * H * dt, 0)
+					local p = s.pos + s.vel * dt
+					p = Vector3.new(p.X, p.Y, math.clamp(p.Z, (CY + 0.03) * C, (CY + 0.97) * C))
+					s.rot += Vector3.new(s.spin * dt, s.spin * 0.7 * dt, 0)
+					if p.Y <= 0.02 then
+						p = Vector3.new(p.X, 0.02, p.Z)
+						s.landed = true
+						s.rot = Vector3.new(math.pi / 2, s.rot.Y, 0) -- queda apoyado en el piso
+					end
+					s.pos = p
+					s.part.CFrame = CFrame.new(p) * CFrame.Angles(s.rot.X, s.rot.Y, s.rot.Z)
+				end
+			end
+		end
+
+		local function updateHelp(dt: number, frame: number, active: boolean)
+			if not active then
+				return
+			end
+			local t = now()
+			-- golpes de las paredes "help" (los de la que se está rompiendo, aparte)
+			if frame ~= lastHelpFrame then
+				lastHelpFrame = frame
+				if frame == HE.SHEET.hitFrame and state.step >= HE.START_STEP - 15 then
+					local w, d = nearestWall(isHelpWall, HE.HEAR)
+					if w and d < HE.HEAR and not (helpBreak and helpBreak.x == w.x and helpBreak.y == w.y) then
+						local c = 1 - d / HE.HEAR
+						knock(c * c, cellWorld(w.x + 0.5, w.y + 0.5))
+					end
+				end
+			end
+			if not helpBreak then
+				if state.step < HE.START_STEP or t < helpCheckAt then
+					return
+				end
+				helpCheckAt = t + 0.4
+				local w, d = nearestWall(isHelpWall, 5)
+				if not w or d > HE.BREAK_DISTANCE then
+					return
+				end
+				local key = w.x * 10 + w.y
+				if helpRolled[key] then
+					return
+				end
+				local sp = camera:WorldToViewportPoint(cellWorld(w.x + 0.5, w.y + 0.5))
+				local vp = camera.ViewportSize
+				if sp.Z < 0.6 * C or sp.X < 0 or sp.X > vp.X then
+					return -- que lo estés viendo
+				end
+				helpRolled[key] = true
+				if math.random() < HE.BREAK_CHANCE then
+					helpBreak = { x = w.x, y = w.y, phase = "golpes", t = 0, knocks = 0, clock = 0, frame = -1, breathed = false }
+				end
+				return
+			end
+			local b = helpBreak
+			b.t += dt
+			local pos = cellWorld(b.x + 0.5, b.y + 0.5)
+			local dist = math.sqrt((b.x + 0.5 - state.x) ^ 2 + (b.y + 0.5 - state.y) ^ 2)
+			local c = math.max(0, 1 - dist / HE.HEAR)
+			if b.phase == "golpes" then
+				-- golpea cada vez más rápido
+				local frameMs = math.max(30, 175 - b.knocks * 11)
+				b.clock += dt * 1000
+				local f = math.floor(b.clock / frameMs) % HE.SHEET.frames
+				if f ~= b.frame then
+					b.frame = f
+					if f == HE.SHEET.hitFrame then
+						b.knocks += 1
+						local k = b.knocks / HE.BREAK_KNOCKS
+						knock(math.min(1, 0.35 + c * c + k * 0.4), pos)
+						helpPoint.Position = pos
+						local raja = HE.SOUNDS.Raja
+						pointOneShot(helpPoint, raja[math.random(1, #raja)], math.max(0.15, c) * (0.4 + k * 0.6))
+						if b.knocks >= HE.BREAK_KNOCKS then
+							b.phase = "rota"
+							b.t = 0
+							pointOneShot(helpPoint, HE.SOUNDS.Estalla, math.max(0.25, c))
+							spawnShards(b)
+						end
+					end
+				end
+			elseif not b.breathed and b.t > 2.2 then
+				b.breathed = true
+				helpPoint.Position = pos
+				pointOneShot(helpPoint, HE.SOUNDS.Respiracion, math.max(0.12, c) / HE.SOUNDS.RESPIRACION_K)
+			end
+		end
+
+		-- ── El gatito: maúlla sin parar mientras estés cerca ──
+		local cat = { nearest = nil, dist = math.huge, checkAt = 0, nextMeowAt = 0, last = 0 }
+		local function updateCat(active: boolean)
+			if not active then
+				return
+			end
+			local t = now()
+			if t >= cat.checkAt then
+				cat.checkAt = t + 0.5
+				cat.nearest, cat.dist = nearestWall(isCatWall, GA.HEAR)
+			end
+			if not cat.nearest or cat.dist > GA.HEAR or t < cat.nextMeowAt then
+				return
+			end
+			local c = 1 - cat.dist / GA.HEAR
+			local pick = math.random(1, #GA.MAULLIDOS)
+			if pick == cat.last then
+				pick = pick % #GA.MAULLIDOS + 1
+			end
+			cat.last = pick
+			local m = GA.MAULLIDOS[pick]
+			catPoint.Position = cellWorld(cat.nearest.x + 0.5, cat.nearest.y + 0.5)
+			pointOneShot(catPoint, m.id, math.min(1, 0.08 + 0.85 * c * c) / GA.MAULLIDO_K)
+			cat.nextMeowAt = t + m.len + 0.25 + math.random() * 0.9
+		end
+
+		-- ── Temblor ──
+		local quake = nil -- { t, dur }
+		local quakeMet = false
+		local nextQuakeAt = 0
+		local function quakeLevel(): number
+			if not quake then
+				return 0
+			end
+			local t, d = quake.t, quake.dur
+			local up = math.min(1, t / 0.7)
+			local down = math.clamp((d - t) / 2.2, 0, 1)
+			local surge = 0.75 + 0.25 * math.sin(t * 2.3) * math.sin(t * 5.1)
+			return up * down * surge
+		end
+
+		local function updateQuake(dt: number, active: boolean)
+			local t = now()
+			if not quake then
+				if not active or state.step < TE.STEP or doorDoom then
+					return
+				end
+				if not quakeMet then
+					quakeMet = true -- el del paso 1600: seguro
+				elseif t < nextQuakeAt then
+					return
+				elseif math.random() >= TE.CHANCE then
+					nextQuakeAt = t + randomBetween(TE.COOLDOWN)
+					return
+				end
+				nextQuakeAt = t + randomBetween(TE.COOLDOWN)
+				quake = { t = 0, dur = TE.DURATION }
+				playSound(TE.SOUND, 1, 1)
+				return
+			end
+			quake.t += dt
+			if quake.t >= quake.dur then
+				quake = nil
+			end
+		end
+
+		-- ── Tensión final ──
+		local function tensionLevel(): number
+			if gameMode ~= "pasillo" or Corridor.doorPassed or gameOver or transition then
+				return 0
+			end
+			if state.step < TN.START_STEP then
+				return 0
+			end
+			return math.min(1, 0.25 + (state.step - TN.START_STEP) / (Config.SHOP_DOOR_STEP - TN.START_STEP) * 0.75)
+		end
+
+		local function loopSound(id: string): Sound
+			local s = Instance.new("Sound")
+			s.SoundId = id
+			s.Looped = true
+			s.Volume = 0
+			s.Parent = camera
+			return s
+		end
+		local tensionLow = loopSound(TN.SOUNDS.Baja)
+		local tensionHigh = loopSound(TN.SOUNDS.Alta)
+		local tension = { vol = 0, mixHigh = 0, nextBeat = 0, nextWhisper = 0, bucket = -1, subliminal = nil }
+
+		-- frases en las paredes: carteles que se ponen en los bloques que tocan
+		-- (se rehacen cada 160 ms; si la columna se borra, se van con ella)
+		local scrawls = {}
+		local MAX_SCRAWLS = 10
+		local function addScrawl(part: Part, face: Enum.NormalId, idx: number)
+			local g2 = Instance.new("SurfaceGui")
+			g2.LightInfluence = 1
+			g2.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+			g2.CanvasSize = Vector2.new(500, 200)
+			g2.Face = face
+			local img = Instance.new("ImageLabel")
+			img.BackgroundTransparency = 1
+			img.Size = UDim2.fromScale(1, 1)
+			img.ImageRectSize = Vector2.new(512, 512)
+			local k = idx % 4
+			img.Image = TN.FRASES[math.floor(idx / 4) + 1]
+			img.ImageRectOffset = Vector2.new((k % 2) * 512, math.floor(k / 2) * 512)
+			img.ZIndex = 5
+			img.Parent = g2
+			g2.Parent = part
+			table.insert(scrawls, g2)
+		end
+
+		local function updateScrawls(lvl: number)
+			local bucket = math.floor(now() * 1000 / 160)
+			if bucket == tension.bucket then
+				return
+			end
+			tension.bucket = bucket
+			for _, s in scrawls do
+				s:Destroy()
+			end
+			table.clear(scrawls)
+			local used = 0
+			if lvl > 0 then
+				local px = math.floor(state.x)
+				for cx = px - 2, px + 10 do
+					for _, cy in { CY - 1, CY + 1, 0, Config.MAP_H - 1 } do
+						local part = wallParts[cx * 10 + cy]
+						if used < MAX_SCRAWLS and part and part.Parent and tile(cx, cy) == "#" then
+							-- la cara que se ve desde el pasillo (o desde el hueco)
+							local face = nil
+							if cy == CY - 1 then
+								face = Enum.NormalId.Back
+							elseif cy == CY + 1 then
+								face = Enum.NormalId.Front
+							elseif cy == 0 and tile(cx, 1) == "." then
+								face = Enum.NormalId.Back
+							elseif cy == Config.MAP_H - 1 and tile(cx, Config.MAP_H - 2) == "." then
+								face = Enum.NormalId.Front
+							end
+							if face and hash(cx * 31 + cy * 17 + bucket * 7, 11) < 0.03 + lvl * 0.12 then
+								used += 1
+								addScrawl(part, face, math.floor(hash(cx + bucket, 12) * #TN.TEXTS))
+							end
+						end
+					end
+				end
+			end
+		end
+
+		local function updateTensionAudio(dt: number, lvl: number)
+			local fast = transition ~= nil or gameMode == "tienda" or gameOver ~= nil
+			local target = if lvl > 0 then 1 else 0
+			tension.vol = approach(tension.vol, target, if target > 0 then 0.5 else (if fast then 0.02 else 0.3), dt)
+			if lvl > 0 then
+				tension.mixHigh = approach(tension.mixHigh, math.clamp((lvl - 0.25) / 0.75, 0, 1), 1, dt)
+			end
+			tensionLow.Volume = tension.vol * (1 - tension.mixHigh)
+			tensionHigh.Volume = tension.vol * tension.mixHigh
+			local playing = tension.vol > 0.003
+			for _, s in { tensionLow, tensionHigh } do
+				if playing and not s.IsPlaying then
+					s:Play()
+				elseif not playing and s.IsPlaying then
+					s:Stop()
+				end
+			end
+			if lvl <= 0 then
+				return
+			end
+			local t = now()
+			-- latidos que se aceleran
+			if t >= tension.nextBeat then
+				playSound(TN.SOUNDS.Latido, 0.35 + lvl * 0.5, 1)
+				tension.nextBeat = t + 1.1 - lvl * 0.55
+			end
+			-- susurros de un lado o del otro
+			if t >= tension.nextWhisper then
+				local list = TN.SOUNDS.Susurros
+				pointOneShot(if math.random() < 0.5 then leftEar else rightEar, list[math.random(1, #list)], 1 / TN.SOUNDS.SUSURRO_K)
+				tension.nextWhisper = t + (2.6 - lvl * 1.7) * (0.5 + math.random())
+			end
+		end
+
+		-- ── Pantalla: tensión, temblor, aviso, batería ──
+		local g = screenGui("Eventos", 3)
+		local v = frame(g, BLACK, 1)
+		v.ClipsDescendants = true
+		local quakeDust = frame(v, Color3.fromRGB(70, 60, 48), 1)
+		quakeDust.Size = UDim2.fromScale(1, 1)
+		local quakeBlack = frame(v, BLACK, 1)
+		quakeBlack.Size = UDim2.fromScale(1, 1)
+		local tensionRed = Instance.new("ImageLabel")
+		tensionRed.BackgroundTransparency = 1
+		tensionRed.Image = Config.IMAGES.Vineta
+		tensionRed.ImageColor3 = Color3.fromRGB(25, 0, 0)
+		tensionRed.Size = UDim2.fromScale(1, 1)
+		tensionRed.Parent = v
+		local staticLines = {}
+		for i = 1, 26 do
+			local l = frame(v, Color3.new(1, 1, 1), 1)
+			l.Size = UDim2.new(1, 0, 0, 1)
+			staticLines[i] = l
+		end
+		local subDark = frame(v, BLACK, 1)
+		subDark.Size = UDim2.fromScale(1, 1)
+		subDark.ZIndex = 4
+		local subText = label(v, "", 40)
+		subText.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		subText.TextStrokeTransparency = 1
+		subText.AnchorPoint = Vector2.new(0.5, 0.5)
+		subText.ZIndex = 5
+		local subRows = {}
+		for i = 1, 9 do
+			local l = label(v, "", 20)
+			l.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+			l.TextColor3 = Color3.fromRGB(200, 20, 30)
+			l.TextStrokeTransparency = 1
+			l.AnchorPoint = Vector2.new(0, 0.5)
+			l.ZIndex = 5
+			subRows[i] = l
+		end
+
+		-- aviso de varias entidades (encima del HUD)
+		local ag = screenGui("Aviso", 11)
+		local av = frame(ag, BLACK, 1)
+		local amber = frame(av, Color3.fromRGB(120, 70, 0), 1)
+		amber.Size = UDim2.fromScale(1, 1)
+		local warnImg = Instance.new("ImageLabel")
+		warnImg.BackgroundTransparency = 1
+		warnImg.Image = AV.IMAGE
+		warnImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		warnImg.Parent = av
+		local warnTitle = label(av, "警告", 30)
+		warnTitle.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		warnTitle.TextColor3 = Color3.fromRGB(255, 180, 0)
+		warnTitle.AnchorPoint = Vector2.new(0.5, 0.5)
+		local warnSub = label(av, "", 16)
+		warnSub.TextColor3 = Color3.fromRGB(240, 220, 190)
+		warnSub.AnchorPoint = Vector2.new(0.5, 0.5)
+		-- (en la web lo dice una voz grabada; acá se lee, bajito)
+		local warnVoice = label(av, "", 15)
+		warnVoice.TextColor3 = Color3.fromRGB(230, 225, 215)
+		warnVoice.AnchorPoint = Vector2.new(0.5, 0.5)
+		local warnCut = frame(av, Color3.fromRGB(200, 20, 20), 0.4)
+		local crowd = { warn = nil, nextAt = 0, last = 0 }
+
+		local function entityCount(): number
+			local n = 0
+			for _, e in { entity, watcher, bob, runner, kid, asalt, hallu } do
+				if e then
+					n += 1
+				end
+			end
+			return n
+		end
+
+		local function updateCrowd(dt: number)
+			if crowd.warn then
+				crowd.warn.t += dt
+				if crowd.warn.t > 4.2 then
+					crowd.warn = nil
+				end
+			end
+			if gameMode ~= "pasillo" or gameOver then
+				crowd.last = 0
+				return
+			end
+			local count = entityCount()
+			if count >= AV.MIN and count > crowd.last and not crowd.warn and now() >= crowd.nextAt then
+				crowd.warn = { t = 0, count = count }
+				crowd.nextAt = now() + AV.COOLDOWN
+				playSound(AV.SOUND, 1, 1)
+			end
+			crowd.last = count
+		end
+
+		local function drawCrowd()
+			local w = crowd.warn
+			ag.Enabled = w ~= nil
+			if not w then
+				return
+			end
+			av.Position = view.Position
+			av.Size = view.Size
+			local t = w.t
+			local appear = math.min(1, t / 0.18)
+			local fade = math.clamp((4.2 - t) / 0.6, 0, 1)
+			local beat = math.max(0, math.sin(t * math.pi * 1.6)) ^ 6
+			local glitch = math.random() < 0.08
+			local alpha = appear * fade * (if glitch then 0.35 else 1)
+			amber.BackgroundTransparency = 1 - 0.18 * beat * fade
+			local size = math.min(viewW, viewH) * (0.2 + 0.12 * (1 - appear) + 0.02 * beat)
+			local cx = viewW / 2 + (if glitch then (math.random() - 0.5) * 16 else 0)
+			local cy = viewH * 0.32
+			warnImg.Size = UDim2.fromOffset(size, size)
+			warnImg.Position = UDim2.fromOffset(cx, cy)
+			warnImg.ImageTransparency = 1 - alpha
+			warnTitle.TextSize = math.round(size * 0.24)
+			warnTitle.Position = UDim2.fromOffset(cx, cy + size * 0.62)
+			warnTitle.TextTransparency = 1 - alpha
+			warnSub.Text = string.format("近くに 何かが いる（%d）", w.count)
+			warnSub.TextSize = math.round(size * 0.13)
+			warnSub.Position = UDim2.fromOffset(cx, cy + size * 0.84)
+			warnSub.TextTransparency = 1 - 0.95 * alpha
+			local voice = if t > 0.35 and t < 1.7 then "危ない……" elseif t > 1.9 and t < 3.3 then "危険" else ""
+			warnVoice.Text = voice
+			warnVoice.Position = UDim2.fromOffset(cx, cy + size * 1.02)
+			warnVoice.TextTransparency = 1 - 0.7 * fade
+			warnCut.Visible = glitch
+			if glitch then
+				warnCut.Size = UDim2.fromOffset(size * 1.2, 3)
+				warnCut.Position = UDim2.fromOffset(cx - size * 0.6, cy - size * 0.05 + (math.random() - 0.5) * size * 0.6)
+			end
+		end
+
+		-- ── Batería de la linterna ──
+		local bat = { charge = BA.MAX, cooldown = 0, announced = false, denyUntil = 0, cardAt = nil }
+		local function batteryActive(): boolean
+			return gameMode == "pasillo" and (Corridor.doorPassed or state.step > Config.SHOP_DOOR_STEP)
+		end
+		battery.canTurnOn = function(): boolean
+			if not batteryActive() then
+				return true
+			end
+			return bat.cooldown <= 0 and bat.charge > 0.05
+		end
+		battery.deny = function()
+			bat.denyUntil = now() + 0.7
+			playSound(BA.SOUNDS.Vacia, 1, 1)
+		end
+
+		local function updateBattery(dt: number)
+			if not batteryActive() then
+				return
+			end
+			if not bat.announced then
+				bat.announced = true
+				bat.cardAt = now()
+				playSound(BA.SOUNDS.Aviso, 1, 1)
+			end
+			if bat.cooldown > 0 then
+				bat.cooldown -= dt
+				if bat.cooldown <= 0 then
+					bat.cooldown = 0
+					bat.charge = BA.MAX
+					playSound(BA.SOUNDS.Lista, 1, 1) -- lista otra vez
+				end
+				return
+			end
+			if flashlight.on then
+				bat.charge -= dt
+				-- con poca batería la luz titila más
+				if bat.charge < 2 and math.random() < 0.04 then
+					flashlight.flickerUntil = now() + (60 + math.random() * 120) / 1000
+				end
+				if bat.charge <= 0 then
+					bat.charge = 0
+					bat.cooldown = BA.COOLDOWN
+					flashlight.on = false
+					hum:Stop()
+					playSfx("linternaChispa", nil, 1.6)
+					playSfx("linternaApagar", 0.08)
+				end
+			elseif bat.charge < BA.MAX then
+				bat.charge = math.min(BA.MAX, bat.charge + BA.REGEN * dt)
+			end
+		end
+
+		-- indicador abajo a la derecha
+		local batBox = frame(view, Color3.fromRGB(8, 2, 2), 0.28)
+		batBox.Size = UDim2.fromOffset(178, 64)
+		batBox.AnchorPoint = Vector2.new(1, 1)
+		local batStroke = Instance.new("UIStroke")
+		batStroke.Parent = batBox
+		local batTitle = label(batBox, "", 12)
+		batTitle.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		batTitle.Position = UDim2.fromOffset(12, 6)
+		local batRegen = label(batBox, "▲", 12)
+		batRegen.FontFace = batTitle.FontFace
+		batRegen.TextColor3 = Color3.fromRGB(150, 230, 150)
+		batRegen.Position = UDim2.fromOffset(112, 6)
+		local batNum = label(batBox, "", 24)
+		batNum.FontFace = batTitle.FontFace
+		batNum.AnchorPoint = Vector2.new(1, 0)
+		batNum.Position = UDim2.new(1, -12, 0, 8)
+		local segs = {}
+		local segW = (178 - 24 - 9 * 3) / 10
+		for i = 1, 10 do
+			local bg = frame(batBox, Color3.fromRGB(60, 50, 40), 0.45)
+			bg.Position = UDim2.fromOffset(12 + (i - 1) * (segW + 3), 44)
+			bg.Size = UDim2.fromOffset(segW, 10)
+			local fill = frame(bg, Color3.fromRGB(240, 220, 160), 0.05)
+			segs[i] = { bg = bg, fill = fill }
+		end
+		-- el cartel de la nueva regla (una vez)
+		local card = frame(view, Color3.fromRGB(10, 3, 3), 0.1)
+		card.AnchorPoint = Vector2.new(0.5, 0)
+		local cardStroke = Instance.new("UIStroke")
+		cardStroke.Color = Color3.fromRGB(170, 20, 20)
+		cardStroke.Thickness = 2
+		cardStroke.Transparency = 0.2
+		cardStroke.Parent = card
+		local cardTitle = label(card, "新しいルール", 22)
+		cardTitle.FontFace = Font.new(UI_FONT.Family, Enum.FontWeight.Bold)
+		cardTitle.TextColor3 = Color3.fromRGB(212, 35, 29)
+		cardTitle.AnchorPoint = Vector2.new(0.5, 0)
+		cardTitle.Position = UDim2.new(0.5, 0, 0, 14)
+		local cardText = label(card, table.concat({
+			"懐中電灯に電池ができた。",
+			string.format("点けていると %d 秒もつ。", BA.MAX),
+			string.format("切れたら %d 秒間 光なし。", BA.COOLDOWN),
+			"消していると 自然に充電される。",
+		}, string.char(10)), 16)
+		cardText.LineHeight = 1.5
+		cardText.AnchorPoint = Vector2.new(0.5, 0)
+		cardText.Position = UDim2.new(0.5, 0, 0, 52)
+		card.Visible = false
+
+		local function drawBattery()
+			local t = now()
+			batBox.Visible = batteryActive() and has("linterna")
+			if batBox.Visible then
+				local shake = if t < bat.denyUntil then math.sin(t * 1000 / 18) * 5 else 0
+				batBox.Position = UDim2.new(1, -22 + shake, 1, -22)
+				batRegen.Visible = false
+				if bat.cooldown > 0 then
+					-- sin batería: cuenta regresiva en rojo que late
+					local pulse = 0.6 + 0.4 * math.abs(math.sin(t * 1000 / 160))
+					batStroke.Color = Color3.fromRGB(200, 20, 20)
+					batStroke.Transparency = 0.25
+					batTitle.Text = "電池切れ"
+					batTitle.TextColor3 = Color3.fromRGB(255, 60, 50)
+					batNum.Text = string.format("%.1f", bat.cooldown)
+					batNum.TextColor3 = Color3.fromRGB(255, 30 + 40 * pulse, 20 + 30 * pulse)
+					local done = 1 - bat.cooldown / BA.COOLDOWN
+					for i, s in segs do
+						s.bg.BackgroundColor3 = if i / 10 <= done then Color3.fromRGB(160, 15, 15) else Color3.fromRGB(60, 8, 8)
+						s.fill.Visible = false
+					end
+				else
+					local regenerating = not flashlight.on and bat.charge < BA.MAX
+					local low = bat.charge < 3
+					batStroke.Color = Color3.fromRGB(120, 10, 10)
+					batStroke.Transparency = 0.5
+					batTitle.Text = if flashlight.on then "懐中電灯" elseif regenerating then "充電中" else "電池"
+					batTitle.TextColor3 = Color3.fromRGB(233, 225, 212)
+					batNum.Text = string.format("%.1fs", bat.charge)
+					batNum.TextColor3 = if low then Color3.fromRGB(255, 154, 122) else Color3.fromRGB(241, 232, 214)
+					batRegen.Visible = regenerating
+					batRegen.TextTransparency = 1 - (0.5 + 0.4 * math.sin(t * 1000 / 200))
+					for i, s in segs do
+						local fillK = math.clamp(bat.charge - (i - 1), 0, 1)
+						s.bg.BackgroundColor3 = Color3.fromRGB(60, 50, 40)
+						s.fill.Visible = fillK > 0
+						s.fill.Size = UDim2.fromScale(fillK, 1)
+						s.fill.BackgroundColor3 = if low then Color3.fromRGB(230, 110, 70) else Color3.fromRGB(240, 220, 160)
+					end
+				end
+			end
+			-- cartel: entra cayendo desde arriba y se va subiendo
+			local ct = if bat.cardAt then t - bat.cardAt else math.huge
+			card.Visible = ct < BA.CARD_SECONDS and gameMode == "pasillo"
+			if card.Visible then
+				local enter = math.min(1, ct / 0.6)
+				local leave = math.max(0, (ct - (BA.CARD_SECONDS - 0.6)) / 0.6)
+				local function ease(k: number): number
+					return 1 - (1 - k) ^ 3
+				end
+				local offset = (1 - ease(enter)) * -160 + ease(leave) * -160
+				card.Size = UDim2.fromOffset(math.min(viewW - 40, 470), 168)
+				card.Position = UDim2.new(0.5, 0, 0, viewH * 0.16 + offset)
+			end
+		end
+
+		-- ── Sonido ambiente ──
+		local amb = { started = false, tracks = {}, gust = 0, gustTarget = 0, nextGustAt = 0, dark = 0, darkUntil = 0, nextDarkAt = 0, mix = 1, t = 0 }
+		for key, def in Config.AMBIENTE do
+			local s = loopSound(def.id)
+			amb.tracks[key] = s
+		end
+		local function updateAmbience(dt: number)
+			local t = now()
+			if not amb.started then
+				amb.started = true
+				amb.nextGustAt = t + 12 + math.random() * 15
+				amb.nextDarkAt = t + 45 + math.random() * 60
+				for _, s in amb.tracks do
+					s:Play()
+					task.delay(0.5, function()
+						if s.TimeLength > 0 then
+							s.TimePosition = math.random() * s.TimeLength * 0.8 -- cada capa en un punto distinto
+						end
+					end)
+				end
+			end
+			amb.t += dt
+			local mix = if gameOver then 0.15 elseif gameMode == "tienda" then 0.3 else 1
+			amb.mix += (mix - amb.mix) * math.min(1, dt * 1.5)
+			if t >= amb.nextGustAt then
+				amb.gustTarget = if amb.gustTarget > 0 then 0 else 1
+				amb.nextGustAt = t + (if amb.gustTarget > 0 then 4 + math.random() * 5 else 20 + math.random() * 25)
+			end
+			amb.gust += (amb.gustTarget - amb.gust) * math.min(1, dt * 0.5)
+			if t >= amb.nextDarkAt then
+				amb.darkUntil = t + 30 + math.random() * 40
+				amb.nextDarkAt = amb.darkUntil + 60 + math.random() * 90
+			end
+			local darkTarget = if t < amb.darkUntil then 1 else 0
+			amb.dark += (darkTarget - amb.dark) * math.min(1, dt * 0.12)
+			local swell = 0.55 + 0.25 * math.sin(amb.t * 0.13) + 0.2 * math.sin(amb.t * 0.051 + 1.7)
+			local A, T = Config.AMBIENTE, amb.tracks
+			T.cueva.Volume = A.cueva.volume * amb.mix
+			T.viento.Volume = A.viento.volume * swell * amb.mix
+			T.silbido.Volume = A.silbido.volume * amb.gust * amb.mix
+			T.fondo.Volume = A.fondo.volume * amb.dark * amb.mix
+		end
+
+		-- ── La cámara tiembla (temblor y tensión final) ──
+		function api.shake(): CFrame
+			local k = quakeLevel()
+			local lvl = tensionLevel()
+			local pitch, yaw, roll = 0, 0, 0
+			local degPerPx = Config.HORIZONTAL_FOV / 600
+			if k > 0 then
+				local t = quake.t
+				local amp = 11 * k
+				yaw += ((math.random() - 0.5) * amp + math.sin(t * 31) * amp * 0.3) * degPerPx
+				pitch += ((math.random() - 0.5) * amp * 0.8 + math.sin(t * 23) * amp * 0.35) * degPerPx
+				roll += math.deg(math.sin(t * 17) * 0.012 * k + (math.random() - 0.5) * 0.008 * k)
+			end
+			if lvl > 0 then
+				local amp = 0.6 + lvl * 2.4
+				yaw += (math.random() - 0.5) * amp * degPerPx
+				pitch += (math.random() - 0.5) * amp * degPerPx
+			end
+			return CFrame.Angles(math.rad(pitch), math.rad(yaw), math.rad(roll))
+		end
+
+		local function drawOverlay(lvl: number)
+			v.Position = view.Position
+			v.Size = view.Size
+			local k = quakeLevel()
+			g.Enabled = k > 0 or lvl > 0 or tension.subliminal ~= nil
+			if not g.Enabled then
+				return
+			end
+			-- temblor: velo de tierra y la luz que se corta un instante
+			quakeDust.BackgroundTransparency = 1 - 0.1 * k
+			quakeBlack.BackgroundTransparency = if k > 0.2 and math.random() < 0.07 * k then 1 - (0.35 + math.random() * 0.4) else 1
+			-- tensión: tinte rojo que late, estática y mensajes que destellan
+			local t = now()
+			local pulse = 0.5 + 0.5 * math.sin(t * 1000 / (520 - lvl * 300))
+			tensionRed.ImageTransparency = if lvl > 0 then 1 - (0.35 + 0.35 * lvl * pulse) else 1
+			local lines = if lvl > 0 then math.floor(4 + lvl * 22) else 0
+			for i, l in staticLines do
+				l.Visible = i <= lines
+				if l.Visible then
+					l.Position = UDim2.fromOffset(0, math.random() * viewH)
+					l.Size = UDim2.new(1, 0, 0, 1 + math.random() * 2)
+					l.BackgroundTransparency = 1 - math.random() * 0.06 * lvl
+				end
+			end
+			local s = tension.subliminal
+			if s and t > s.untilTime then
+				tension.subliminal = nil
+				s = nil
+			end
+			subDark.BackgroundTransparency = 1
+			subText.Visible = false
+			for _, r in subRows do
+				r.Visible = false
+			end
+			if not s then
+				return
+			end
+			local m = math.min(viewW, viewH)
+			if s.style == "centro" then
+				subDark.BackgroundTransparency = 0.15
+				subText.Visible = true
+				subText.Text = s.text
+				subText.TextSize = math.round(m * 0.13)
+				subText.TextColor3 = if math.random() < 0.5 then Color3.new(1, 1, 1) else Color3.fromRGB(208, 16, 32)
+				subText.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 10, viewH / 2 + (math.random() - 0.5) * 10)
+			elseif s.style == "suelto" then
+				subText.Visible = true
+				subText.Text = s.text
+				subText.TextSize = math.round(m * 0.07 * s.size)
+				subText.TextColor3 = Color3.fromRGB(232, 232, 232)
+				subText.Position = UDim2.fromOffset(viewW * s.x, viewH * s.y)
+			else
+				local line = string.rep(s.text .. "    ", 12)
+				for i, r in subRows do
+					r.Visible = true
+					r.Text = line
+					r.TextSize = math.round(m * 0.045)
+					r.Position = UDim2.fromOffset(-((i - 1) % 2) * 80, (i - 0.5) / #subRows * viewH)
+				end
+			end
+		end
+
+		local STYLES = { "centro", "suelto", "repetido", "centro", "suelto" }
+		local function updateFlashes(dt: number, lvl: number)
+			if lvl <= 0 or tension.subliminal then
+				return
+			end
+			if math.random() < 1 - (1 - (0.004 + lvl * 0.025)) ^ (dt * 60) then
+				tension.subliminal = {
+					text = TN.TEXTS[math.random(1, #TN.TEXTS)],
+					untilTime = now() + (45 + math.random() * 110) / 1000, -- apenas un parpadeo
+					style = STYLES[math.random(1, #STYLES)],
+					x = 0.15 + math.random() * 0.7,
+					y = 0.2 + math.random() * 0.6,
+					size = 0.6 + math.random() * 0.8,
+				}
+				local list = TN.SOUNDS.Golpes
+				playSound(list[math.random(1, #list)], (0.12 + lvl * 0.12) / 0.24, 1)
+				if math.random() < 0.5 then
+					playSfx("linternaChispa", nil, 2)
+				end
+			end
+		end
+
+		-- ── Cada cuadro ──
+		function api.update(dt: number)
+			rightEar.CFrame = camera.CFrame * CFrame.new(4, 0, 0)
+			local inCorridor = gameMode == "pasillo" and not gameOver
+			local active = inCorridor and not transition
+			local frameHelp = updateAnimatedWalls()
+			updateCircleAudio(dt, active)
+			updateHelp(dt, frameHelp, active)
+			updateShards(dt)
+			updateCat(active)
+			updateQuake(dt, active)
+			if not inCorridor then
+				quake = nil
+			end
+			local lvl = tensionLevel()
+			updateScrawls(lvl)
+			updateFlashes(dt, lvl)
+			updateTensionAudio(dt, lvl)
+			updateCrowd(dt)
+			updateBattery(dt)
+			updateAmbience(dt)
+			drawOverlay(lvl)
+			drawCrowd()
+			drawBattery()
+		end
+
+		-- Volver a empezar
+		function api.reset()
+			helpBreak = nil
+			table.clear(helpRolled)
+			for _, s in shards do
+				s.part:Destroy()
+			end
+			table.clear(shards)
+			quake = nil
+			quakeMet = false
+			tension.subliminal = nil
+			crowd.warn = nil
+			crowd.last = 0
+			bat.charge = BA.MAX
+			bat.cooldown = 0
+			bat.announced = false
+			bat.cardAt = nil
+			cat.nextMeowAt = 0
+			for part in animated do
+				animated[part] = nil
+			end
+		end
+
+		-- Modos de prueba (solo desde la línea de comandos de Studio)
+		function api.test()
+			if workspace:GetAttribute("PruebaTemblor") then
+				workspace:SetAttribute("PruebaTemblor", nil)
+				quake = { t = 0, dur = TE.DURATION }
+				playSound(TE.SOUND, 1, 1)
+			end
+			if workspace:GetAttribute("PruebaAviso") then
+				workspace:SetAttribute("PruebaAviso", nil)
+				crowd.warn = { t = 0, count = 4 }
+				playSound(AV.SOUND, 1, 1)
+			end
+			if workspace:GetAttribute("PruebaVidrio") then
+				workspace:SetAttribute("PruebaVidrio", nil)
+				local w = nearestWall(isHelpWall, 12)
+				if w then
+					helpBreak = { x = w.x, y = w.y, phase = "golpes", t = 0, knocks = 0, clock = 0, frame = -1, breathed = false }
+				end
+				workspace:SetAttribute("PruebaVidrioEn", if w then string.format("%d,%d", w.x, w.y) else "ninguna cerca")
+			end
+		end
+
+		return api
+	end)()
+
+	-- ─────────────────────────────────────────────────────────────
 	-- MOVIMIENTO Y CÁMARA
 	-- ─────────────────────────────────────────────────────────────
 	local function startStep()
@@ -5876,7 +7041,7 @@ end
 		camera.FieldOfViewMode = Enum.FieldOfViewMode.Vertical
 		local yaw = state.angle + state.lookOffset
 		local pos = Vector3.new(state.x * C, Config.EYE_HEIGHT + state.bob, state.y * C)
-		camera.CFrame = CFrame.lookAt(pos, pos + Vector3.new(math.cos(yaw), 0, math.sin(yaw)))
+		camera.CFrame = CFrame.lookAt(pos, pos + Vector3.new(math.cos(yaw), 0, math.sin(yaw))) * events.shake()
 		sky.Position = Vector3.new(pos.X, 60, pos.Z)
 	end
 
@@ -5929,6 +7094,7 @@ end
 		gameOver = nil
 		shop.reset()
 		shop.resetDoor()
+		events.reset()
 		Corridor.doorPassed = false
 		for cx, model in columns do
 			model:Destroy()
@@ -6102,6 +7268,7 @@ end
 			updateShieldVisual()
 			updateDoorOverlay()
 			shop.visual()
+			events.update(dt)
 			updateGameOver()
 			return
 		end
@@ -6152,8 +7319,10 @@ end
 			updateHud()
 			updateInventory(dt)
 			mapPanel.Visible = false
+			events.update(dt)
 			return
 		end
+		events.test()
 		updateDoorDoom(dt)
 		updateTransition(dt)
 		if gameMode == "tienda" then
@@ -6216,6 +7385,7 @@ end
 		updateHud()
 		updateInventory(dt)
 		updateMinimap()
+		events.update(dt)
 		updateGameOver()
 	end)
 end)()

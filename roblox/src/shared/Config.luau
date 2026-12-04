@@ -536,6 +536,118 @@ Config.TRASTIENDA = {
 }
 
 -- ─────────────────────────────────────────────────────────────
+-- PAREDES ESPECIALES Y EVENTOS (todo dibujado o sintetizado por código; sin sangre)
+-- ─────────────────────────────────────────────────────────────
+-- Bloques de pared con ojos animados (desde el paso 300; cada vez más)
+Config.OJOS = {
+	IMAGE = "rbxassetid://125811659152756", -- 41 cuadros de 128x136, 8 columnas
+	SHEET = { w = 128, h = 136, columns = 8, frames = 41, frameMs = 100 },
+	START_STEP = 300,
+	CHANCE_START = 0.12,
+	CHANCE_MAX = 0.4,
+	CHANCE_RAMP = 400,
+}
+-- Huecos con el círculo de ojos (desde el paso 250). No mata.
+Config.CIRCULO = {
+	IMAGES = { "rbxassetid://75465504703675", "rbxassetid://93348931387067" }, -- 16 cuadros de 256 cada una (4x4)
+	FRAMES = 32,
+	FRAME_MS = 50,
+	START_STEP = 250,
+	CHANCE = 0.12,
+	HEAR = 7,
+	SOUNDS = {
+		Zumbido = "rbxassetid://82799335904515", -- bucle normalizado (x5,24)
+		ZUMBIDO_K = 5.24,
+		Parpadeos = { "rbxassetid://96186492490174", "rbxassetid://134376563054827", "rbxassetid://126393095421137" },
+		PARPADEO_K = 16,
+	},
+}
+-- Pared "help": una silueta sin cara detrás de un vidrio empañado que golpea para
+-- salir (reemplaza el GIF de la web, que tenía una cara gritando sobre rojo)
+Config.HELP = {
+	IMAGE = "rbxassetid://123543727794297", -- 4 cuadros de 256x320 en fila
+	SHEET = { w = 256, h = 320, frames = 4, frameMs = 50, hitFrame = 2 },
+	GRIETAS = "rbxassetid://131486946060152", -- 4 etapas del vidrio rajado (transparentes)
+	ROTA = "rbxassetid://135806927403105", -- sin vidrio: la figura quieta con el brazo afuera
+	START_STEP = 1100,
+	CHANCE = 0.006,
+	HEAR = 11,
+	BREAK_CHANCE = 0.035,
+	BREAK_DISTANCE = 4.5,
+	BREAK_KNOCKS = 13,
+	SOUNDS = {
+		Golpes = { "rbxassetid://94070671758839", "rbxassetid://133250880927643", "rbxassetid://87740389590422" },
+		Raja = { "rbxassetid://138546126362327", "rbxassetid://72449011819529" },
+		Estalla = "rbxassetid://115367410163519",
+		Respiracion = "rbxassetid://123227279636839", -- normalizada (x9,9)
+		RESPIRACION_K = 9.9,
+	},
+}
+-- Pared del gatito bebé (rarísima). Los maullidos son sintetizados.
+Config.GATITO = {
+	IMAGE = "rbxassetid://97048896798172",
+	CHANCE = 0.0005,
+	HEAR = 12,
+	MAULLIDOS = {
+		{ id = "rbxassetid://118143670176280", len = 0.85 },
+		{ id = "rbxassetid://115709912603395", len = 0.5 },
+		{ id = "rbxassetid://123876455920187", len = 1.25 },
+		{ id = "rbxassetid://101127945821387", len = 0.65 },
+		{ id = "rbxassetid://125050430534007", len = 0.95 },
+	},
+	MAULLIDO_K = 1.45,
+}
+-- Temblor (desde el paso 1600)
+Config.TEMBLOR = {
+	STEP = 1600,
+	DURATION = 6,
+	COOLDOWN = { 120, 240 },
+	CHANCE = 0.25,
+	SOUND = "rbxassetid://119449908824896",
+}
+-- Tensión final (pasos 950 a 1000)
+Config.TENSION = {
+	START_STEP = 950,
+	TEXTS = { "見ているよ", "うしろにいる", "ふりむくな", "ずっとここにいた", "もうここにいる", "あるきつづけて", "なぜもどってきた", "いれて", "もうすぐそこ", "もうおそい" },
+	-- frases en tiza blanca (4 por hoja de 1024, en 2x2)
+	FRASES = { "rbxassetid://124735703407624", "rbxassetid://105438276652262", "rbxassetid://122707054966248" },
+	SOUNDS = {
+		Baja = "rbxassetid://116731183609051", -- zumbido en bucle (nivel 0,25)
+		Alta = "rbxassetid://98129288396683", -- zumbido en bucle (nivel 1)
+		Latido = "rbxassetid://121869414728922",
+		Susurros = { "rbxassetid://70542448283218", "rbxassetid://134582530168797", "rbxassetid://78557556791790", "rbxassetid://86134568822216" },
+		SUSURRO_K = 20,
+		Golpes = { "rbxassetid://106946202663463", "rbxassetid://127996402585267" },
+	},
+}
+-- Aviso cuando hay 4 entidades o más a la vez
+Config.AVISO = {
+	MIN = 4,
+	COOLDOWN = 25,
+	IMAGE = "rbxassetid://112646004017455", -- triángulo amarillo dibujado por código
+	SOUND = "rbxassetid://95485651133730",
+}
+-- Batería de la linterna (después de los 1000 pasos)
+Config.BATERIA = {
+	MAX = 10,
+	COOLDOWN = 5,
+	REGEN = 1,
+	CARD_SECONDS = 8,
+	SOUNDS = {
+		Aviso = "rbxassetid://111016794580548",
+		Lista = "rbxassetid://72878229316533",
+		Vacia = "rbxassetid://126245375930233",
+	},
+}
+-- Sonido ambiente (sintetizado: la web usa grabaciones; acá todo hecho por código)
+Config.AMBIENTE = {
+	cueva = { id = "rbxassetid://71485031514866", volume = 0.22 },
+	viento = { id = "rbxassetid://101375413294785", volume = 0.2 },
+	silbido = { id = "rbxassetid://92899747570977", volume = 0.14 },
+	fondo = { id = "rbxassetid://101395301904397", volume = 0.12 },
+}
+
+-- ─────────────────────────────────────────────────────────────
 -- EL CARTEL (desde el paso 1700): luz roja, luz verde. Si avanzás en rojo,
 -- 15 segundos sin poder moverte y una risa horrible.
 -- ─────────────────────────────────────────────────────────────
