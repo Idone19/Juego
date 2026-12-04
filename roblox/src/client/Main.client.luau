@@ -8163,6 +8163,7 @@ end
 		applyRunnerAudio(dt)
 		leftEar.CFrame = camera.CFrame * CFrame.new(-4, 0, 0)
 		-- Con el menú abierto el pasillo se ve quieto detrás
+		menu.update(dt) -- (también cerrado: así el ambiente del menú se apaga despacio)
 		if menu.isOpen() then
 			-- se apagan las otras pantallas del juego (avisos, diálogos, HUD)
 			for _, g in player.PlayerGui:GetChildren() do
@@ -8171,7 +8172,6 @@ end
 					g:SetAttribute("ApagadaPorMenu", true)
 				end
 			end
-			menu.update(dt)
 			layoutScreen()
 			updateCamera()
 			updateLighting()

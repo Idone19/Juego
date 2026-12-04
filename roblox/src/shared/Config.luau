@@ -782,6 +782,18 @@ Config.MONEDAS = {
 -- ─────────────────────────────────────────────────────────────
 Config.TITULO = "RUNSteps"
 
+-- Sonidos del menú (Pro Sound Effects, librería con licencia de Roblox, gratis)
+Config.MENU_SONIDOS = {
+	-- de fondo, en loop: un tono metálico hueco y un retumbe grave
+	Tono = { id = "rbxassetid://9114228148", volume = 0.28 }, -- Eerie Tone Metallic Swirling Tubular 2
+	Retumbe = { id = "rbxassetid://9112795571", volume = 0.35 }, -- Hollow Rumble 2
+	-- cada tanto, muy lejos, una risita (cada 18 a 40 s)
+	Lejos = { id = "rbxassetid://9114571144", volume = 0.07, every = { 18, 40 } },
+	Pasar = { id = "rbxassetid://9120300134", volume = 0.45 }, -- Typewriter Key 2 (al pasar por una opción)
+	Elegir = { id = "rbxassetid://9120300066", volume = 0.6 }, -- Typewriter Key 1 (al hacer click)
+	Jugar = { id = "rbxassetid://9120300236", volume = 0.7 }, -- Typewriter Key 3 (al empezar)
+}
+
 -- Donaciones: cada monto es un producto de desarrollador (crearlos es gratis).
 -- product = 0 mientras el juego no esté publicado; cuando se publique se
 -- crean los productos y se ponen sus números acá.

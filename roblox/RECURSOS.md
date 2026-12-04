@@ -251,3 +251,16 @@ de la pantalla (sonidos del álbum gratuito de APM "Horror Tools"):
 | El del Hueco | 9043347318 (susurro "someone is here") | amarillo (255,240,180) | el lado del hueco |
 | El Oyente | 9043350339 (exhalación) | bordó (120,0,30) | abajo |
 | La Devoradora | 9043338954 (golpe de miedo) en cada ronda | violeta (110,0,170) | el lado de la risa |
+
+## Sonidos del menú
+
+Todos de Pro Sound Effects (librería con licencia de Roblox, gratis):
+
+| Uso | ID | Nombre |
+|---|---|---|
+| Fondo (loop) | 9114228148 | Eerie Tone Metallic Swirling Tone Tubular 2 |
+| Fondo (loop) | 9112795571 | Hollow Rumble 2 |
+| Risita lejana (cada 18–40 s) | 9114571144 | (la misma risa de la Devoradora, muy baja) |
+| Pasar por una opción | 9120300134 | Typewriter Key 2 |
+| Click | 9120300066 | Typewriter Key 1 |
+| Jugar | 9120300236 | Typewriter Key 3 |

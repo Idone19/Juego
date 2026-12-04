@@ -147,6 +147,28 @@ function Menu.new(opts)
 
 	-- ── Páginas y opciones elegibles ──
 	local pages = {} -- [name] = { frame, items = { {button, label, mark, run, x} }, focus }
+	-- ── Sonido: ambiente incómodo de fondo y teclas de máquina de escribir ──
+	local SND = Config.MENU_SONIDOS
+	local SoundService = game:GetService("SoundService")
+	local function sound(def, looped: boolean): Sound
+		local s = Instance.new("Sound")
+		s.SoundId = def.id
+		s.Volume = if looped then 0 else def.volume
+		s.Looped = looped
+		s.Parent = SoundService
+		return s
+	end
+	local beds = { { s = sound(SND.Tono, true), def = SND.Tono }, { s = sound(SND.Retumbe, true), def = SND.Retumbe } }
+	local far = sound(SND.Lejos, false)
+	local sfx = { Pasar = sound(SND.Pasar, false), Elegir = sound(SND.Elegir, false), Jugar = sound(SND.Jugar, false) }
+	local nextFar = os.clock() + SND.Lejos.every[1]
+	local function click(name: string)
+		local s = sfx[name]
+		s.PlaybackSpeed = 0.92 + math.random() * 0.16 -- cada tecla suena un poco distinta
+		s.TimePosition = 0
+		s:Play()
+	end
+
 	local order = 0
 	local function nextOrder(): number
 		order += 1
@@ -181,7 +203,12 @@ function Menu.new(opts)
 		local label = words(b, key, size, DIM)
 		label.Size = UDim2.new(1, -(size + 8), 1, 0)
 		label.Position = UDim2.fromOffset(0, 0)
-		local entry = { button = b, label = label, mark = mark, run = run, x = 0, shift = math.round(size * 1.05) + 8 }
+		local isPlay = key == "プレイ"
+		local function fire()
+			click(if isPlay then "Jugar" else "Elegir")
+			run()
+		end
+		local entry = { button = b, label = label, mark = mark, run = fire, x = 0, shift = math.round(size * 1.05) + 8 }
 		table.insert(p.items, entry)
 		local index = #p.items
 		b.MouseEnter:Connect(function()
@@ -189,7 +216,7 @@ function Menu.new(opts)
 		end)
 		b.MouseButton1Click:Connect(function()
 			p.focus = index
-			run()
+			fire()
 		end)
 		return entry
 	end
@@ -203,6 +230,7 @@ function Menu.new(opts)
 			p.frame.Visible = n == name
 		end
 		pages[name].focus = 1
+		pages[name].lastFocus = 1 -- cambiar de página ya suena con el click
 		if api.onShow[name] then
 			api.onShow[name]()
 		end
@@ -713,8 +741,30 @@ function Menu.new(opts)
 		title.TextTransparency = if glitch and math.random() < 0.5 then 0.35 else 0
 		subtitle.TextTransparency = 0.15 + 0.1 * math.sin(t * 0.9)
 
+		-- el ambiente sube despacio con el menú abierto y se apaga al jugar
+		for _, b in beds do
+			local target = if open then b.def.volume else 0
+			b.s.Volume += (target - b.s.Volume) * math.min(1, dt * (if open then 0.8 else 2.5))
+			if open and not b.s.IsPlaying then
+				b.s:Play()
+			elseif not open and b.s.IsPlaying and b.s.Volume < 0.005 then
+				b.s:Stop()
+			end
+		end
+		if open and os.clock() > nextFar then
+			nextFar = os.clock() + SND.Lejos.every[1] + math.random() * (SND.Lejos.every[2] - SND.Lejos.every[1])
+			far.PlaybackSpeed = 0.8 + math.random() * 0.15
+			far:Play()
+		end
+
 		-- la opción elegida: más clara, con la rayita roja, corrida a la derecha
 		local p = pages[page]
+		if p.lastFocus ~= p.focus then
+			if p.lastFocus ~= nil and open then
+				click("Pasar")
+			end
+			p.lastFocus = p.focus
+		end
 		for i, e in p.items do
 			local on = i == p.focus
 			e.x += ((if on then e.shift else 0) - e.x) * math.min(1, dt * 14)
