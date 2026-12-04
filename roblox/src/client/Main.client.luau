@@ -7256,8 +7256,36 @@ end
 		end
 
 		-- ── Imagen (una tarjeta que mira a la cámara) ──
-		local card, cardImg = billboardCard("EntidadNueva", Vector2.new(400, 400))
+		local card, cardImg, cardGui = billboardCard("EntidadNueva", Vector2.new(400, 400))
 		cardImg.ScaleType = Enum.ScaleType.Fit
+		cardGui.Brightness = 2.5 -- brilla en la oscuridad: se la ve aparecer
+
+		-- ── Aviso de aparición: los bordes de la pantalla laten del lado de donde viene ──
+		local warnGui = screenGui("AvisoEntidad", 9)
+		local warnView = frame(warnGui, BLACK, 1)
+		warnView.ClipsDescendants = true
+		local warnFull = Instance.new("ImageLabel")
+		warnFull.BackgroundTransparency = 1
+		warnFull.Image = Config.IMAGES.Vineta
+		warnFull.Size = UDim2.fromScale(1, 1)
+		warnFull.Parent = warnView
+		local edges = {}
+		-- izquierda, derecha, arriba, abajo: un degradé que entra desde el borde
+		for i, spec in { { 0, 0, 0.28, 1, 0 }, { 0.72, 0, 0.28, 1, 180 }, { 0, 0, 1, 0.3, 90 }, { 0, 0.7, 1, 0.3, 270 } } do
+			local f = frame(warnView, Color3.new(1, 1, 1), 0)
+			f.Position = UDim2.fromScale(spec[1], spec[2])
+			f.Size = UDim2.fromScale(spec[3], spec[4])
+			local g = Instance.new("UIGradient")
+			g.Rotation = spec[5]
+			g.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) })
+			g.Parent = f
+			edges[i] = f
+		end
+		warnGui.Enabled = false
+		local pulse = nil -- { t, dur, color, edge }
+		local function warnPulse(color: Color3, edge: number?, dur: number?)
+			pulse = { at = now(), t = 0, dur = dur or 1.6, color = color, edge = edge }
+		end
 		local point = soundPoint("EntidadNuevaSonido")
 		local loop = nil
 
@@ -7415,6 +7443,17 @@ end
 			if cfg.SOUNDS.Presencia then
 				startLoop(cfg.SOUNDS.Presencia)
 			end
+			-- el sonido que anuncia que apareció (de donde está) y el borde que late
+			pointOneShot(point, cfg.SOUNDS.Aparicion, 1)
+			local edge = nil -- toda la pantalla
+			if id == "colgado" then
+				edge = 3 -- arriba
+			elseif id == "oyente" then
+				edge = 4 -- abajo: viene por detrás
+			elseif id == "hueco" then
+				edge = if e.row < CY then 1 else 2
+			end
+			warnPulse(cfg.COLOR, edge, if id == "oyente" then 2.4 else 1.6)
 			hint(id)
 			return true
 		end
@@ -7569,6 +7608,7 @@ end
 						e.y = CY + 0.5 + e.side * 0.45
 						point.Position = Vector3.new(state.x * C, H / 2, (CY + 0.5 + e.side) * C)
 						pointOneShot(point, cfg.SOUNDS.Aparece, 1)
+						warnPulse(cfg.COLOR, if e.side < 0 then 1 else 2, cfg.REACT)
 					end
 				elseif e.phase == "aparece" then
 					local angle = LOOK_KEYS[if e.side < 0 then Enum.KeyCode.A else Enum.KeyCode.D].angle
@@ -7594,7 +7634,33 @@ end
 		local dv = frame(dg, BLACK, 0.45)
 		dg.Enabled = false
 
+		local function drawPulse()
+			local p = pulse
+			warnGui.Enabled = p ~= nil and not gameOver
+			if not warnGui.Enabled then
+				return
+			end
+			p.t = now() - p.at
+			if p.t >= p.dur then
+				pulse = nil
+				warnGui.Enabled = false
+				return
+			end
+			warnView.Position = view.Position
+			warnView.Size = view.Size
+			-- late rápido y se va apagando
+			local beat = 0.55 + 0.45 * math.abs(math.sin(p.t * 9))
+			local alpha = (1 - p.t / p.dur) * beat
+			warnFull.Visible = false
+			for i, f in edges do
+				f.Visible = p.edge == nil or p.edge == i -- sin lado: los cuatro bordes
+				f.BackgroundColor3 = p.color
+				f.BackgroundTransparency = 1 - 0.8 * alpha
+			end
+		end
+
 		function api.visual()
+			drawPulse()
 			local e = active
 			dg.Enabled = e ~= nil and e.id == "devoradora" and not gameOver
 			if dg.Enabled then
@@ -7616,7 +7682,7 @@ end
 			cardImg.Rotation = 0
 			cardImg.ImageTransparency = 0
 			if e.id == "novia" then
-				y = hgt / 2 + math.sin(now() * 2) * 0.1
+				y = hgt / 2 - 0.3 + math.sin(now() * 2) * 0.1
 				if e.phase == "se_va" then
 					cardImg.ImageTransparency = math.min(1, e.t / 0.8)
 					shake = 0.3
@@ -7643,7 +7709,8 @@ end
 				elseif e.light > 0 then
 					shake = 0.2
 				end
-				pos = Vector3.new(e.x * C, y, (e.row + 0.5) * C)
+				-- en la boca del hueco (no al fondo): se lo ve desde el pasillo
+				pos = Vector3.new(e.x * C, y, (e.row + 0.5 + (CY - e.row) * 0.35) * C)
 			elseif e.id == "oyente" then
 				y = Config.EYE_HEIGHT + math.sin(now() * 1.3) * 0.15
 				pos = Vector3.new(e.x * C, y, (CY + 0.5) * C)
@@ -7667,7 +7734,7 @@ end
 			-- la niebla la oscurece un poco (menos que al resto: se la ve venir)
 			local fogCells = Lighting.FogEnd / C
 			local d = math.abs(e.x - state.x)
-			cardImg.ImageColor3 = shadeFor(math.min(0.85, d / fogCells * 0.6))
+			cardImg.ImageColor3 = if e.id == "novia" then Color3.new(1, 1, 1) else shadeFor(math.min(0.3, d / fogCells * 0.3))
 			card.Parent = workspace
 		end
 
@@ -7747,6 +7814,7 @@ end
 
 		function api.reset()
 			api.stopAll()
+			pulse = nil
 			for id, cfg in N do
 				nextAt[id] = now() + randomBetween(cfg.COOLDOWN)
 			end

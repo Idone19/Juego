@@ -238,3 +238,16 @@ y una foto real muy agresiva). Sonidos de presencia de Pro Sound Effects (librer
 | El Oyente | 114420231235202 → 103604784338335 | 9120494464 (respiración), al pasar 9113586280 | 132287165710104 |
 | La Devoradora | 96879745657235 → 97223616903339 | 9114353038 (zumbido oscuro), risa 9114571144 | 139354034524746 |
 | Moneda | 115455121657197 → 89662831669760 | — | sonido 130378474223829 |
+
+### Aviso de aparición
+
+Cada entidad nueva suena siempre al aparecer y pinta un destello de su color en el borde
+de la pantalla (sonidos del álbum gratuito de APM "Horror Tools"):
+
+| Entidad | Sonido de aparición | Color del destello | Borde |
+|---|---|---|---|
+| La Novia | 9043346336 (grito ahogado) | azul (110,150,255) | los cuatro |
+| El Colgado | 9043344382 (ruido al revés) | rojo (150,0,0) | arriba |
+| El del Hueco | 9043347318 (susurro "someone is here") | amarillo (255,240,180) | el lado del hueco |
+| El Oyente | 9043350339 (exhalación) | bordó (120,0,30) | abajo |
+| La Devoradora | 9043338954 (golpe de miedo) en cada ronda | violeta (110,0,170) | el lado de la risa |

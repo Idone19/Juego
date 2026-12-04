@@ -671,14 +671,18 @@ Config.NUEVAS = {
 		MIN_STEPS = 350,
 		COOLDOWN = { 70, 140 },
 		IMAGE = "rbxassetid://18762040705", -- fantasma con velo (decal 18762040728)
-		HEIGHT = 1.05, -- alto en alturas de pared
+		HEIGHT = 2.1, -- alto en alturas de pared (más alta que las paredes)
 		ASPECT = 1, -- ancho / alto de la imagen
-		START = 11, -- casillas adelante
+		START = 7, -- casillas adelante (dentro de lo que se ve)
 		SPEED = 0.8, -- casillas por segundo
 		LIGHT_NEEDED = 2.0,
 		LIGHT_RANGE = 6, -- (más cerca que la oscuridad: hay que verla para alumbrarla)
 		KILL = 0.7,
-		SOUNDS = { Presencia = "rbxassetid://9114170124" }, -- susurros y lamentos (Pro Sound Effects)
+		SOUNDS = {
+			Presencia = "rbxassetid://9114170124", -- susurros y lamentos (Pro Sound Effects)
+			Aparicion = "rbxassetid://9043346336", -- "HORROR SCREAM 14" (APM, Horror Tools)
+		},
+		COLOR = Color3.fromRGB(110, 150, 255), -- el aviso en los bordes de la pantalla
 		SCARE = "rbxassetid://79670392047363", -- "Scary Loud Horror Scream"
 		SCARE_DURATION = 2.4,
 		HINT = "……照らして",
@@ -696,7 +700,9 @@ Config.NUEVAS = {
 		SOUNDS = {
 			Presencia = "rbxassetid://9118714001", -- sogas que crujen (Pro Sound Effects)
 			Risa = "rbxassetid://9114571613", -- risita (cuando no te encuentra)
+			Aparicion = "rbxassetid://9043344382", -- "REVERSE NOISE HARD END 26" (APM, Horror Tools)
 		},
+		COLOR = Color3.fromRGB(150, 0, 0),
 		SCARE = "rbxassetid://107706274016838", -- "jumpscare LOUD"
 		SCARE_DURATION = 2.0,
 		HINT = "……隠れて",
@@ -707,12 +713,16 @@ Config.NUEVAS = {
 		MIN_STEPS = 250,
 		COOLDOWN = { 50, 110 },
 		IMAGE = "rbxassetid://1510958380", -- sonrisa de dientes (decal 1510958388)
-		HEIGHT = 0.6,
+		HEIGHT = 0.95,
 		ASPECT = 1,
 		DISTANCE = { 4, 8 },
 		GRAB_TIME = 2.4,
 		LIGHT_NEEDED = 1.0,
-		SOUNDS = { Risas = { "rbxassetid://9114571307", "rbxassetid://9114571613", "rbxassetid://9114571144" } },
+		SOUNDS = {
+			Risas = { "rbxassetid://9114571307", "rbxassetid://9114571613", "rbxassetid://9114571144" },
+			Aparicion = "rbxassetid://9043347318", -- "DISTURBED WHISPERS 09": susurra "someone is here" (APM)
+		},
+		COLOR = Color3.fromRGB(255, 240, 180),
 		SCARE = "rbxassetid://116969678101231", -- "Raging Scream Horror"
 		SCARE_DURATION = 2.2,
 		HINT = "……通り過ぎる前に照らして",
@@ -730,7 +740,9 @@ Config.NUEVAS = {
 		SOUNDS = {
 			Presencia = "rbxassetid://9120494464", -- respiración lenta y honda (Pro Sound Effects)
 			Pasa = "rbxassetid://9113586280", -- un soplido al pasar
+			Aparicion = "rbxassetid://9043350339", -- "HORROR BREATH OUT 10" (APM, Horror Tools)
 		},
+		COLOR = Color3.fromRGB(120, 0, 30),
 		SCARE = "rbxassetid://132287165710104", -- "Monster Jumpscare"
 		SCARE_DURATION = 2.0,
 		HINT = "……隠れて。明かりは消して",
@@ -749,7 +761,9 @@ Config.NUEVAS = {
 		SOUNDS = {
 			Presencia = "rbxassetid://9114353038", -- zumbido oscuro (Pro Sound Effects)
 			Aparece = "rbxassetid://9114571144", -- risita
+			Aparicion = "rbxassetid://9043338954", -- "FEAR HIT 12" (APM, Horror Tools)
 		},
+		COLOR = Color3.fromRGB(110, 0, 170),
 		SCARE = "rbxassetid://139354034524746", -- "HORROR_SCREAM_200"
 		SCARE_DURATION = 2.2,
 		HINT = "……声のする方を照らして",
