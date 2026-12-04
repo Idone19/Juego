@@ -100,3 +100,16 @@ subidas por mes según la cuenta.
 2. Eventos: temblor, vidrio, gatito, aviso de entidades, ambiente.
 3. La tienda (con el maniquí 3D) y la habitación del personal.
 4. Pasar los sonidos generados por código a archivos de audio.
+
+## Menú, idiomas, rankings y donaciones
+
+- El juego arranca en el menú (`src/client/Menu.luau`): JUGAR, OPCIONES (idioma), TOP RANKINGS
+  (top mundial, top semanal con filtros 100/50/20/10, tus pasos) y DONACIONES (1 a 1.000.000 R$ y top de donadores).
+- Idiomas en `src/shared/Lang.luau`: inglés (predeterminado), español, portugués y japonés.
+- El servidor (`src/server/Datos.server.luau`) guarda récords, rankings, idioma y donaciones en DataStores.
+  **Solo funciona con el juego publicado**; sin publicar, el menú avisa "funciona cuando el juego esté publicado".
+- Al publicar: activar "Habilitar acceso de Studio a servicios de API", crear 8 productos de desarrollador
+  (uno por monto) y poner sus números en `Config.DONACIONES`.
+- En la pantalla de muerte, M vuelve al menú.
+- Prueba: `workspace:SetAttribute("PruebaMenu", "opciones")` (también `rankings`, `mios`, `donaciones`,
+  `lista:mundial`, `lista:semanal`, `lista:donadores`, `filtro:20`, `idioma:es`, `jugar`).

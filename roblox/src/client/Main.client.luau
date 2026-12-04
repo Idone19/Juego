@@ -17,6 +17,9 @@ local Lighting = game:GetService("Lighting")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Corridor = require(Shared:WaitForChild("Corridor"))
+local Lang = require(Shared:WaitForChild("Lang"))
+local L = Lang.t -- traduce una frase al idioma elegido (ver Lang.luau)
+local Menu = require(script.Parent:WaitForChild("Menu"))
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
@@ -492,8 +495,8 @@ local function tryPickup()
 	it.decal.Transparency = 1 -- desaparece del hueco en el acto
 	table.insert(inventory, it.type)
 	playPickupSound(it.type)
-	local hint = if it.def.hint then "（" .. it.def.hint .. "）" else ""
-	toast = { text = it.def.name .. "を拾った" .. hint, untilTime = now() + 3 }
+	local hint = if it.def.hint then L("（%s）", L(it.def.hint)) else ""
+	toast = { text = L("%sを拾った", L(it.def.name)) .. hint, untilTime = now() + 3 }
 end
 
 local function updateItemVisuals()
@@ -621,11 +624,25 @@ local function label(parent: Instance, text: string, size: number): TextLabel
 	l.TextColor3 = Color3.fromRGB(233, 225, 212)
 	l.TextStrokeTransparency = 0.75
 	l.TextSize = size
-	l.Text = text
+	l.Text = L(text)
+	if Lang.has(text) then
+		l:SetAttribute("LangKey", text) -- se vuelve a traducir si cambia el idioma
+	end
 	l.AutomaticSize = Enum.AutomaticSize.XY
 	l.Parent = parent
 	return l
 end
+
+-- Al cambiar el idioma se vuelven a traducir los textos fijos (los que se
+-- escriben una sola vez al armar la pantalla)
+Lang.onChange(function()
+	for _, d in player:WaitForChild("PlayerGui"):GetDescendants() do
+		local key = d:GetAttribute("LangKey")
+		if typeof(key) == "string" and (d:IsA("TextLabel") or d:IsA("TextButton")) then
+			d.Text = L(key)
+		end
+	end
+end)
 
 local stepsLabel = label(view, "0 歩", 20)
 stepsLabel.AnchorPoint = Vector2.new(1, 0)
@@ -695,7 +712,7 @@ local function flushPrompts(viewH: number)
 			b.box.Position = UDim2.new(0.5, 0, 0, y)
 			b.keyBox.Visible = p.key ~= nil
 			b.keyText.Text = p.key or ""
-			b.text.Text = p.text
+			b.text.Text = L(p.text)
 			y -= 36
 		else
 			b.box.Visible = false
@@ -1039,6 +1056,9 @@ end
 	local pressure = { skipped = 0, seen = setmetatable({}, { __mode = "k" }) }
 	-- Entidades nuevas (se arman más abajo)
 	local nuevas = nil
+	-- El menú principal (se arma antes del teclado)
+	local menu = nil
+	local reportedSteps = 0 -- últimos pasos mandados al servidor
 
 	-- ─────────────────────────────────────────────────────────────
 	-- MONEDAS: una por cada entidad que echás con la luz o frenás con el escudo.
@@ -3136,11 +3156,11 @@ end
 			warnText.Visible = true
 			warnText.Position = UDim2.fromOffset(viewW / 2, viewH - 60)
 			if a.caught then
-				warnText.Text = string.format("照らし続けろ… %d", math.ceil(ASA.LIGHT_NEEDED - a.lit))
+				warnText.Text = L("照らし続けろ… %d", math.ceil(ASA.LIGHT_NEEDED - a.lit))
 				warnText.TextColor3 = Color3.fromRGB(240, 230, 200)
 				warnText.TextTransparency = 0.1
 			else
-				warnText.Text = "照らせ！"
+				warnText.Text = L("照らせ！")
 				warnText.TextColor3 = Color3.fromRGB(200, 20, 20)
 				warnText.TextTransparency = 1 - (0.6 + pulse * 0.4)
 			end
@@ -3463,9 +3483,11 @@ end
 		local function lineAt(d)
 			local l = TALK[d.node].lines[d.index]
 			if typeof(l) == "string" then
-				return { text = l }
+				return { text = L(l) }
 			end
-			return l
+			local copy = table.clone(l)
+			copy.text = L(l.text)
+			return copy
 		end
 
 		local function textLength(text: string): number
@@ -3507,7 +3529,7 @@ end
 			if l.give and not has(l.give) then
 				table.insert(inventory, l.give)
 				playSound(Config.SOUNDS.Recoger, 1, 1)
-				toast = { text = Config.ITEMS[l.give].name .. "を手に入れた", untilTime = now() + 3 }
+				toast = { text = L("%sを手に入れた", L(Config.ITEMS[l.give].name)), untilTime = now() + 3 }
 			end
 		end
 
@@ -3603,7 +3625,7 @@ end
 			for i, c in choiceLabels do
 				c.Visible = choosing and choices ~= nil and choices[i] ~= nil
 				if c.Visible then
-					c.Text = string.format("%d  %s", i, choices[i][1])
+					c.Text = string.format("%d  %s", i, L(choices[i][1]))
 					c.TextColor3 = if i == 1 then Color3.fromRGB(255, 233, 168) else Color3.fromRGB(239, 230, 214)
 				end
 			end
@@ -4322,6 +4344,9 @@ end
 				title = lines[math.random(1, #lines)],
 				sub = Config.DEATH_SUBLINES[math.random(1, #Config.DEATH_SUBLINES)],
 			}
+			if menu then
+				menu.reportSteps(state.step, true) -- para los rankings
+			end
 			stopBobAudio()
 			bob = nil
 			destroyEntityAudio()
@@ -4532,18 +4557,19 @@ end
 			local finish = t - gameOver.duration
 			local fade = math.min(1, finish / 1.6)
 			local flicker = if math.random() < 0.06 then 0.4 else 1 -- parpadea como una lámpara mala
-			deathTitle.Text = gameOver.title
+			deathTitle.Text = L(gameOver.title)
 			deathTitle.TextSize = math.round(math.min(viewW, viewH) * 0.075)
 			deathTitle.TextTransparency = 1 - fade * flicker
 			deathTitle.Position = UDim2.fromOffset(viewW / 2, viewH / 2 - 14)
-			deathSub.Text = gameOver.sub
+			deathSub.Text = L(gameOver.sub)
 			deathSub.TextTransparency = 1 - 0.75 * fade
 			deathSub.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 26)
-			deathSteps.Text = string.format("%d 歩", gameOver.steps)
+			deathSteps.Text = L("%d 歩", gameOver.steps)
 			deathSteps.TextTransparency = 1 - 0.6 * fade
 			deathSteps.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 54)
 			if finish > 1.2 then
 				deathRetry.Visible = true
+				deathRetry.Text = L("W  でもう一度廊下へ") .. "      " .. L("M  メニュー")
 				deathRetry.TextTransparency = 1 - (0.35 + 0.25 * math.sin(t * 3))
 				deathRetry.Position = UDim2.fromOffset(viewW / 2, viewH / 2 + 96)
 			end
@@ -5600,7 +5626,7 @@ end
 				end
 				local def = Config.ITEMS[d.obj.type]
 				if has(d.obj.type) then
-					toast = { text = def.name .. "はもう持っている", untilTime = now() + 2 }
+					toast = { text = L("%sはもう持っている", L(def.name)), untilTime = now() + 2 }
 					return
 				end
 				table.insert(inventory, d.obj.type)
@@ -5611,8 +5637,8 @@ end
 					end
 				end
 				playPickupSound(d.obj.type)
-				local hint = if def.hint then "（" .. def.hint .. "）" else ""
-				toast = { text = def.name .. "を手に入れた" .. hint, untilTime = now() + 3 }
+				local hint = if def.hint then L("（%s）", L(def.hint)) else ""
+				toast = { text = L("%sを手に入れた", L(def.name)) .. hint, untilTime = now() + 3 }
 				rebuildDisplay(d)
 			end
 
@@ -5866,7 +5892,11 @@ end
 						local cf, size = clone:GetBoundingBox()
 						inspCenter = cf.Position
 						inspRadius = size.Magnitude / 2
-						inspText.Text = table.concat(BACK.PROPS[inspecting], string.char(10))
+						local shown = {}
+						for i, line in BACK.PROPS[inspecting] do
+							shown[i] = L(line)
+						end
+						inspText.Text = table.concat(shown, string.char(10))
 					end
 					local side = math.min(viewW * 0.42, viewH * 0.7)
 					vpf.Size = UDim2.fromOffset(side, side)
@@ -5950,9 +5980,9 @@ end
 				if d then
 					local def = Config.ITEMS[d.obj.type]
 					if has(d.obj.type) then
-						queuePrompt(nil, def.name .. "はもう持っている")
+						queuePrompt(nil, L("%sはもう持っている", L(def.name)))
 					else
-						queuePrompt("E", def.name .. "を取る")
+						queuePrompt("E", L("%sを取る", L(def.name)))
 					end
 				end
 			end
@@ -6828,12 +6858,12 @@ end
 			warnTitle.TextSize = math.round(size * 0.24)
 			warnTitle.Position = UDim2.fromOffset(cx, cy + size * 0.62)
 			warnTitle.TextTransparency = 1 - alpha
-			warnSub.Text = string.format("近くに 何かが いる（%d）", w.count)
+			warnSub.Text = L("近くに 何かが いる（%d）", w.count)
 			warnSub.TextSize = math.round(size * 0.13)
 			warnSub.Position = UDim2.fromOffset(cx, cy + size * 0.84)
 			warnSub.TextTransparency = 1 - 0.95 * alpha
 			local voice = if t > 0.35 and t < 1.7 then "危ない……" elseif t > 1.9 and t < 3.3 then "危険" else ""
-			warnVoice.Text = voice
+			warnVoice.Text = L(voice)
 			warnVoice.Position = UDim2.fromOffset(cx, cy + size * 1.02)
 			warnVoice.TextTransparency = 1 - 0.7 * fade
 			warnCut.Visible = glitch
@@ -6935,12 +6965,18 @@ end
 		cardTitle.TextColor3 = Color3.fromRGB(212, 35, 29)
 		cardTitle.AnchorPoint = Vector2.new(0.5, 0)
 		cardTitle.Position = UDim2.new(0.5, 0, 0, 14)
-		local cardText = label(card, table.concat({
-			"懐中電灯に電池ができた。",
-			string.format("点けていると %d 秒もつ。", BA.MAX),
-			string.format("切れたら %d 秒間 光なし。", BA.COOLDOWN),
-			"消していると 自然に充電される。",
-		}, string.char(10)), 16)
+		local function cardLines(): string
+			return table.concat({
+				L("懐中電灯に電池ができた。"),
+				L("点けていると %d 秒もつ。", BA.MAX),
+				L("切れたら %d 秒間 光なし。", BA.COOLDOWN),
+				L("消していると 自然に充電される。"),
+			}, string.char(10))
+		end
+		local cardText = label(card, cardLines(), 16)
+		Lang.onChange(function()
+			cardText.Text = cardLines()
+		end)
 		cardText.LineHeight = 1.5
 		cardText.AnchorPoint = Vector2.new(0.5, 0)
 		cardText.Position = UDim2.new(0.5, 0, 0, 52)
@@ -6958,7 +6994,7 @@ end
 					local pulse = 0.6 + 0.4 * math.abs(math.sin(t * 1000 / 160))
 					batStroke.Color = Color3.fromRGB(200, 20, 20)
 					batStroke.Transparency = 0.25
-					batTitle.Text = "電池切れ"
+					batTitle.Text = L("電池切れ")
 					batTitle.TextColor3 = Color3.fromRGB(255, 60, 50)
 					batNum.Text = string.format("%.1f", bat.cooldown)
 					batNum.TextColor3 = Color3.fromRGB(255, 30 + 40 * pulse, 20 + 30 * pulse)
@@ -6972,7 +7008,7 @@ end
 					local low = bat.charge < 3
 					batStroke.Color = Color3.fromRGB(120, 10, 10)
 					batStroke.Transparency = 0.5
-					batTitle.Text = if flashlight.on then "懐中電灯" elseif regenerating then "充電中" else "電池"
+					batTitle.Text = L(if flashlight.on then "懐中電灯" elseif regenerating then "充電中" else "電池")
 					batTitle.TextColor3 = Color3.fromRGB(233, 225, 212)
 					batNum.Text = string.format("%.1fs", bat.charge)
 					batNum.TextColor3 = if low then Color3.fromRGB(255, 154, 122) else Color3.fromRGB(241, 232, 214)
@@ -7107,18 +7143,18 @@ end
 			if s.style == "centro" then
 				subDark.BackgroundTransparency = 0.15
 				subText.Visible = true
-				subText.Text = s.text
+				subText.Text = L(s.text)
 				subText.TextSize = math.round(m * 0.13)
 				subText.TextColor3 = if math.random() < 0.5 then Color3.new(1, 1, 1) else Color3.fromRGB(208, 16, 32)
 				subText.Position = UDim2.fromOffset(viewW / 2 + (math.random() - 0.5) * 10, viewH / 2 + (math.random() - 0.5) * 10)
 			elseif s.style == "suelto" then
 				subText.Visible = true
-				subText.Text = s.text
+				subText.Text = L(s.text)
 				subText.TextSize = math.round(m * 0.07 * s.size)
 				subText.TextColor3 = Color3.fromRGB(232, 232, 232)
 				subText.Position = UDim2.fromOffset(viewW * s.x, viewH * s.y)
 			else
-				local line = string.rep(s.text .. "    ", 12)
+				local line = string.rep(L(s.text) .. "    ", 12)
 				for i, r in subRows do
 					r.Visible = true
 					r.Text = line
@@ -7899,7 +7935,7 @@ end
 	end
 
 	local function updateHud()
-		stepsLabel.Text = string.format("%d 歩", state.step)
+		stepsLabel.Text = L("%d 歩", state.step)
 		local inShop = gameMode == "tienda"
 		stepsLabel.Visible = not inShop
 		local forward = not inShop and state.lookTarget == 0 and not state.move and not state.hide and not doorDoom
@@ -7919,7 +7955,7 @@ end
 			-- aviso para recoger
 			local it = itemInView()
 			if it then
-				queuePrompt("E", it.def.name .. "を拾う")
+				queuePrompt("E", L("%sを拾う", L(it.def.name)))
 			end
 			-- esconderse (drawRunnerHud de la web)
 			if hideSideAvailable() then
@@ -7933,7 +7969,7 @@ end
 		toastLabel.Position = UDim2.new(0.5, 0, 0, math.max(viewH * 0.18, if inShop then 104 else 0))
 		if toast and now() < toast.untilTime then
 			toastLabel.Visible = true
-			toastLabel.Text = toast.text
+			toastLabel.Text = L(toast.text)
 			toastLabel.TextTransparency = 1 - 0.85 * math.min(1, (toast.untilTime - now()) / 0.5)
 		else
 			toastLabel.Visible = false
@@ -7945,6 +7981,7 @@ end
 	local lastColumn = 1
 	local function resetGame()
 		gameOver = nil
+		reportedSteps = 0
 		shop.reset()
 		shop.resetDoor()
 		events.reset()
@@ -8008,15 +8045,28 @@ end
 		lastColumn = math.floor(state.x)
 	end
 
+	-- ── Menú principal (lo primero que se ve; JUGAR empieza de cero) ──
+	menu = Menu.new({
+		onPlay = function()
+			resetGame()
+		end,
+	})
+
 	-- ── Teclado ──
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
 		end
+		if menu.isOpen() then
+			return -- el menú se maneja con el mouse
+		end
 		local key = input.KeyCode
 		if gameOver then
 			if key == Enum.KeyCode.W and canRestart() then
 				resetGame()
+			elseif key == Enum.KeyCode.M and canRestart() then
+				resetGame()
+				menu.open()
 			end
 			return
 		end
@@ -8112,6 +8162,27 @@ end
 		applyWatcherAudio(dt)
 		applyRunnerAudio(dt)
 		leftEar.CFrame = camera.CFrame * CFrame.new(-4, 0, 0)
+		-- Con el menú abierto el pasillo se ve quieto detrás
+		if menu.isOpen() then
+			-- se apagan las otras pantallas del juego (avisos, diálogos, HUD)
+			for _, g in player.PlayerGui:GetChildren() do
+				if g:IsA("ScreenGui") and g.Name ~= "Menu" and g.Name ~= "Oscuridad" and g.Name ~= "Marco" and g.Enabled then
+					g.Enabled = false
+					g:SetAttribute("ApagadaPorMenu", true)
+				end
+			end
+			menu.update(dt)
+			layoutScreen()
+			updateCamera()
+			updateLighting()
+			return
+		end
+		for _, g in player.PlayerGui:GetChildren() do
+			if g:GetAttribute("ApagadaPorMenu") then
+				g:SetAttribute("ApagadaPorMenu", nil)
+				g.Enabled = true
+			end
+		end
 		-- Modo de prueba: workspace:SetAttribute("PruebaReiniciar", true) -> vuelve a empezar
 		if workspace:GetAttribute("PruebaReiniciar") then
 			workspace:SetAttribute("PruebaReiniciar", nil)
@@ -8227,6 +8298,10 @@ end
 			lastColumn = col
 			updateWorld()
 			updateItemSpawns()
+		end
+		if state.step - reportedSteps >= 25 then
+			reportedSteps = state.step
+			menu.reportSteps(state.step) -- por si salís del juego a mitad de partida
 		end
 		layoutScreen()
 		updateCamera()

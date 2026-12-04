@@ -9,6 +9,12 @@
       }
     },
 
+    "ServerScriptService": {
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+
     "StarterPlayer": {
       "StarterPlayerScripts": {
         "Client": {

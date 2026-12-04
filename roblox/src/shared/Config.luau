@@ -778,6 +778,25 @@ Config.MONEDAS = {
 }
 
 -- ─────────────────────────────────────────────────────────────
+-- MENÚ
+-- ─────────────────────────────────────────────────────────────
+Config.TITULO = "RUNSteps"
+
+-- Donaciones: cada monto es un producto de desarrollador (crearlos es gratis).
+-- product = 0 mientras el juego no esté publicado; cuando se publique se
+-- crean los productos y se ponen sus números acá.
+Config.DONACIONES = {
+	{ robux = 1, product = 0 },
+	{ robux = 10, product = 0 },
+	{ robux = 50, product = 0 },
+	{ robux = 100, product = 0 },
+	{ robux = 1000, product = 0 },
+	{ robux = 10000, product = 0 },
+	{ robux = 100000, product = 0 },
+	{ robux = 1000000, product = 0 },
+}
+
+-- ─────────────────────────────────────────────────────────────
 -- EL CARTEL (desde el paso 1700): luz roja, luz verde. Si avanzás en rojo,
 -- 15 segundos sin poder moverte y una risa horrible.
 -- ─────────────────────────────────────────────────────────────
