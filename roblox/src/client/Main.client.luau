@@ -7389,6 +7389,13 @@ end
 			return
 		end
 		events.test()
+		-- Modo de prueba: workspace:SetAttribute("PruebaSusto", "muneca") -> ese susto ya
+		-- ("ojo" = Bob, "muneca", "sombra" = Boba, "corredor", "asaltador")
+		local scareTest = workspace:GetAttribute("PruebaSusto")
+		if typeof(scareTest) == "string" then
+			workspace:SetAttribute("PruebaSusto", nil)
+			killPlayer(scareTest, true)
+		end
 		updateDoorDoom(dt)
 		updateTransition(dt)
 		if gameMode == "tienda" then
