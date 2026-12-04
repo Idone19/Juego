@@ -137,6 +137,19 @@ subidas por mes según la cuenta.
   cada mitad del texto (otra vez / menú). Los botones llaman a las mismas funciones que el teclado.
 - Se apaga el joystick de Roblox (`GuiService.TouchControlsEnabled = false`).
 - Prueba en Studio: `workspace:SetAttribute("PruebaCelular", true)` (false o nil para volver).
+- Vertical: `StarterGui.ScreenOrientation = Sensor` (en `default.project.json`) deja girar el celular.
+  Con la pantalla parada, `layoutScreen` pone la vista del pasillo alta en el medio (FOV ajustado),
+  y todos los botones en la franja de abajo: ▲ y ▼ a la izquierda, ◄ ► a la derecha, linterna y mapa
+  arriba de esos. El menú se centra dentro de la vista y la ventana de compra se achica para entrar.
+- Las GUIs usan `ScreenInsets = None` y miden con `AbsoluteSize`, así las franjas negras tapan también
+  el notch y la barra de inicio (el área segura se lee de una ScreenGui "ZonaSegura" y se limita).
+
+## Imágenes de los objetos (ítems clásicos de Roblox)
+
+- `Config.IMAGES` usa miniaturas del catálogo (`rbxthumb://type=Asset&id=…`): gratis, no hay que subir nada,
+  y con fondo transparente. `Config.cropIcon` recorta el margen de la miniatura en los íconos.
+- Linterna: Flashlight (116040770) · Mapa: pergamino (125013830) · Mapa actualizado: brújula (14864611) ·
+  Llave: llave esqueleto (2506343663) · Llave personal: llave dorada (1016142422) · Escudo: escudo de Redcliff (2257540882).
 
 ## Descansos (la tienda otra vez en los pasos 3000 y 5000)
 

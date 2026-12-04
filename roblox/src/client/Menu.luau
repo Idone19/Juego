@@ -83,6 +83,7 @@ function Menu.new(opts)
 
 	-- ── Pantalla ──
 	local gui = Instance.new("ScreenGui")
+	gui.ScreenInsets = Enum.ScreenInsets.None -- (toda la pantalla, como el juego)
 	gui.Name = "Menu"
 	gui.IgnoreGuiInset = true
 	gui.ResetOnSpawn = false
@@ -719,14 +720,24 @@ function Menu.new(opts)
 		end
 
 		-- la misma zona 4:3 que el juego
-		local vp = workspace.CurrentCamera.ViewportSize
+		-- (el tamaño real de la pantalla: en un iPhone la cámara deja afuera la muesca)
+		local vp = gui.AbsoluteSize
+		if vp.X <= 0 then
+			vp = workspace.CurrentCamera.ViewportSize
+		end
 		local w, h = vp.X, vp.Y
 		if w / h >= SCREEN_ASPECT then
 			w = h * SCREEN_ASPECT
 		else
 			h = w / SCREEN_ASPECT
 		end
-		view.Position = UDim2.fromOffset(math.floor((vp.X - w) / 2), math.floor((vp.Y - h) / 2))
+		local x, y = (vp.X - w) / 2, (vp.Y - h) / 2
+		-- celular en vertical: la zona del menú va centrada dentro de la vista del juego
+		if opts.gameView and vp.Y > vp.X then
+			local gp, gs = opts.gameView()
+			x, y = gp.X, gp.Y + (gs.Y - h) / 2
+		end
+		view.Position = UDim2.fromOffset(math.floor(x), math.floor(y))
 		view.Size = UDim2.fromOffset(w, h)
 		scale.Scale = h / 600
 

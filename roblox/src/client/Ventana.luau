@@ -73,6 +73,7 @@ function Ventana.new(soundId: string)
 	local busy = false
 
 	local gui = Instance.new("ScreenGui")
+	gui.ScreenInsets = Enum.ScreenInsets.None -- (toda la pantalla, como el juego)
 	gui.Name = "Oferta"
 	gui.IgnoreGuiInset = true
 	gui.ResetOnSpawn = false
@@ -226,6 +227,11 @@ function Ventana.new(soundId: string)
 				local im = Instance.new("ImageLabel")
 				im.BackgroundTransparency = 1
 				im.Image = pic.image
+				if string.find(pic.image, "^rbxthumb") then
+					-- (las miniaturas del catálogo: se recorta el borde vacío)
+					im.ImageRectOffset = Vector2.new(70, 70)
+					im.ImageRectSize = Vector2.new(280, 280)
+				end
 				im.ScaleType = Enum.ScaleType.Fit
 				im.Size = UDim2.new(1, -6, 1, -6)
 				im.Position = UDim2.fromOffset(3, 3)
@@ -380,7 +386,9 @@ function Ventana.new(soundId: string)
 		if not open then
 			return
 		end
-		scale.Scale = math.clamp(workspace.CurrentCamera.ViewportSize.Y / 640, 0.6, 1.8)
+		-- (en un celular vertical manda el ancho: que no se salga de la pantalla)
+		local vp = workspace.CurrentCamera.ViewportSize
+		scale.Scale = math.clamp(math.min(vp.Y / 640, (vp.X - 16) / (W + 40)), 0.5, 1.8)
 		-- aparecen de a una (cascada) y la última tiembla un poco
 		local t = os.clock() - openedAt
 		for i, g in ghosts do

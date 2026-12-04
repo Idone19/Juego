@@ -542,6 +542,9 @@ local function screenGui(name: string, order: number): ScreenGui
 	local g = Instance.new("ScreenGui")
 	g.Name = name
 	g.IgnoreGuiInset = true
+	-- toda la pantalla, también debajo de la muesca del celular (el juego deja
+	-- franjas libres arriba y abajo por su cuenta)
+	g.ScreenInsets = Enum.ScreenInsets.None
 	g.ResetOnSpawn = false
 	g.DisplayOrder = order
 	g.Parent = player:WaitForChild("PlayerGui")
@@ -857,6 +860,7 @@ local function updateInventory(dt: number)
 		s.frame.Position = UDim2.new(0, 24 - (1 - shown) * 200, 1, -70 - (i - 1) * 56)
 		local def = Config.ITEMS[itemType]
 		s.icon.Image = if def.image then Config.IMAGES[def.image] else ""
+		Config.cropIcon(s.icon)
 		s.key.Text = def.key or def.badge or ""
 		s.tapKey = if def.key then (Enum.KeyCode :: any)[def.key] else nil
 		local on = (itemType == "linterna" and flashlight.on) or ((itemType == "mapa" or itemType == "mapaPlus") and mapVisible)
@@ -1034,11 +1038,33 @@ end
 
 -- ── Ubicar la zona 4:3, el campo de visión y la luz ──
 local viewW, viewH = 800, 600
+-- Cómo quedó repartida la pantalla (los botones del celular lo usan)
+local screenLayout = { portrait = false, top = 0, bottom = 0, button = 64, safeBottom = 0, size = Vector2.new(800, 600) }
+-- Un marco invisible dentro de la zona segura del teléfono: dice cuánto ocupan la
+-- muesca de arriba y la barra de inicio de abajo
+local safeProbe = Instance.new("ScreenGui")
+safeProbe.Name = "ZonaSegura"
+safeProbe.IgnoreGuiInset = true
+safeProbe.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+safeProbe.ResetOnSpawn = false
+safeProbe.Parent = player:WaitForChild("PlayerGui")
+-- el celular puede girar: el juego se adapta a horizontal y a vertical
+pcall(function()
+	player:WaitForChild("PlayerGui").ScreenOrientation = Enum.ScreenOrientation.Sensor
+end)
+
 local function layoutScreen()
-	local vp = camera.ViewportSize
+	-- (en un iPhone camera.ViewportSize deja afuera la muesca y la barra de inicio,
+	-- pero el pasillo se dibuja en toda la pantalla: se usa el tamaño real)
+	local vp = frameGui.AbsoluteSize
+	if vp.X <= 0 or vp.Y <= 0 then
+		vp = camera.ViewportSize
+	end
 	if vp.X <= 0 or vp.Y <= 0 then
 		return
 	end
+	screenLayout.size = vp
+	screenLayout.portrait = false
 	local aspect = vp.X / vp.Y
 	local tanH = math.tan(math.rad(Config.HORIZONTAL_FOV / 2))
 	local tanV = tanH / Config.SCREEN_ASPECT
@@ -1051,6 +1077,38 @@ local function layoutScreen()
 		bars[1].Size = UDim2.fromOffset((vp.X - w) / 2, vp.Y)
 		bars[2].Position = UDim2.fromOffset((vp.X + w) / 2, 0)
 		bars[2].Size = UDim2.fromOffset((vp.X - w) / 2, vp.Y)
+	elseif vp.Y > vp.X then
+		-- CELULAR EN VERTICAL: la vista usa todo el ancho y casi todo el alto.
+		-- Arriba, una franja finita (la barra del teléfono); abajo, una más alta
+		-- para los botones (dos filas). La cámara mira un poco más alto que el centro
+		-- de la vista, casi no se nota.
+		w = vp.X
+		local size = math.clamp(vp.X * 0.16, 52, 84)
+		-- la zona segura comparada con la pantalla entera
+		local screenTop = frameGui.AbsolutePosition.Y
+		local safeTop = math.clamp(safeProbe.AbsolutePosition.Y - screenTop, 0, vp.Y * 0.1)
+		local safeBottom = math.clamp((screenTop + vp.Y) - (safeProbe.AbsolutePosition.Y + safeProbe.AbsoluteSize.Y), 0, vp.Y * 0.045) -- (la barra de inicio del iPhone: ~34 px)
+		local top = math.max(safeTop + 6, 44)
+		local bottom = 2 * size + size * 0.18 + 2 * math.max(14, size * 0.3) + safeBottom
+		screenLayout.safeBottom = safeBottom
+		h = math.max(w, vp.Y - top - bottom)
+		screenLayout.portrait = true
+		screenLayout.top = top
+		screenLayout.bottom = vp.Y - top - h
+		screenLayout.button = size
+		-- un poco más de campo vertical que en horizontal (si no, se ve como un tubo)
+		camera.FieldOfView = math.deg(2 * math.atan(tanV * 1.25 * vp.Y / h))
+		bars[1].Position = UDim2.fromOffset(0, 0)
+		bars[1].Size = UDim2.fromOffset(vp.X, top)
+		bars[2].Position = UDim2.fromOffset(0, top + h)
+		bars[2].Size = UDim2.fromOffset(vp.X, vp.Y - top - h)
+		viewW, viewH = w, h
+		local pos = UDim2.fromOffset(0, math.floor(top))
+		view.Position = pos
+		view.Size = UDim2.fromOffset(w, h)
+		darkView.Position = pos
+		darkView.Size = UDim2.fromOffset(w, h)
+		return
 	else
 		w = vp.X
 		h = w / Config.SCREEN_ASPECT
@@ -4280,8 +4338,10 @@ end
 			local h = Instance.new("ImageLabel")
 			h.BackgroundTransparency = 1
 			h.Image = Config.IMAGES.Escudo
-			h.ImageRectSize = Vector2.new(100, 200)
-			h.ImageRectOffset = Vector2.new((i - 1) * 100, 0)
+			-- las dos mitades del escudo (la miniatura del catálogo es de 420x420:
+			-- se toma el centro, 70..350, y se parte al medio)
+			h.ImageRectSize = Vector2.new(140, 280)
+			h.ImageRectOffset = Vector2.new(70 + (i - 1) * 140, 70)
 			h.Parent = v
 			halves[i] = h
 		end
@@ -8695,6 +8755,10 @@ end
 		onPlay = function()
 			resetGame()
 		end,
+		-- dónde está la vista del juego (en coordenadas de pantalla completa)
+		gameView = function()
+			return Vector2.new(view.Position.X.Offset, view.Position.Y.Offset), Vector2.new(viewW, viewH)
+		end,
 	})
 
 	-- ── Teclado (y los botones del celular, que llaman a las mismas funciones) ──
@@ -8857,6 +8921,7 @@ end
 				icon.ScaleType = Enum.ScaleType.Fit
 				icon.Size = UDim2.fromScale(1, 1)
 				icon.Image = image
+				Config.cropIcon(icon)
 				icon.Parent = b
 			end
 			local down = false
@@ -8908,7 +8973,27 @@ end
 				end
 				return
 			end
-			local vp = camera.ViewportSize
+			local vp = screenLayout.size
+			lamp.button.Visible = has("linterna") and gameMode == "pasillo"
+			map.button.Visible = (has("mapa") or has("mapaPlus")) and gameMode == "pasillo"
+			lamp.button.BackgroundColor3 = if flashlight.on then Color3.fromRGB(90, 70, 20) else Color3.fromRGB(14, 4, 4)
+			map.button.BackgroundColor3 = if mapVisible then Color3.fromRGB(90, 70, 20) else Color3.fromRGB(14, 4, 4)
+			if screenLayout.portrait then
+				-- vertical: todo en la franja de abajo, en dos filas
+				local size = screenLayout.button
+				local gap = size * 0.18
+				local margin = math.max(14, size * 0.3)
+				local yLow = vp.Y - screenLayout.safeBottom - margin - size / 2
+				local yHigh = yLow - size - gap
+				place(forward, margin + size / 2, yHigh, size)
+				place(back, margin + size / 2, yLow, size)
+				place(left, vp.X - margin - size * 1.5 - gap, yLow, size)
+				place(right, vp.X - margin - size / 2, yLow, size)
+				local small = size * 0.8
+				place(lamp, vp.X - margin - size * 1.5 - gap, yHigh, small)
+				place(map, vp.X - margin - size / 2, yHigh, small)
+				return
+			end
 			local side = (vp.X - viewW) / 2
 			local wide = side >= 110 -- ¿hay costados (con ojos) para poner los botones?
 			local size = if wide then math.clamp(math.min(side * 0.42, vp.Y * 0.2), 52, 96) else math.clamp(vp.Y * 0.12, 48, 80)
@@ -8925,12 +9010,8 @@ end
 			place(right, rc + size / 2 + gap / 2, yLow, size)
 			local small = size * 0.8
 			local yTop = yLow - size / 2 - gap - small / 2
-			lamp.button.Visible = has("linterna") and gameMode == "pasillo"
-			map.button.Visible = (has("mapa") or has("mapaPlus")) and gameMode == "pasillo"
 			place(lamp, rc - size / 2 - gap / 2, yTop, small)
 			place(map, rc + size / 2 + gap / 2, yTop, small)
-			lamp.button.BackgroundColor3 = if flashlight.on then Color3.fromRGB(90, 70, 20) else Color3.fromRGB(14, 4, 4)
-			map.button.BackgroundColor3 = if mapVisible then Color3.fromRGB(90, 70, 20) else Color3.fromRGB(14, 4, 4)
 			-- (en la tienda ▲▼ caminan y ◄ ► giran mientras se mantienen apretados)
 		end
 	end)()

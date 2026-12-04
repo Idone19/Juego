@@ -46,12 +46,17 @@ Config.IMAGES = {
 	Gato = "rbxassetid://124572704905167", -- imagenes/Gatito.webp
 	Piso = "rbxassetid://96387179166192", -- imagenes/Piso.png
 	MarcoOjos = "rbxassetid://106785247059948", -- imagenes/marco_ojos.png (decoración alrededor de la pantalla)
-	Linterna = "rbxassetid://75189748428265",
-	Mapa = "rbxassetid://85274361470854",
-	MapaActualizado = "rbxassetid://130823752945916",
-	Llave = "rbxassetid://129444857081036",
-	LlavePersonal = "rbxassetid://71967195785416",
-	Escudo = "rbxassetid://93048452963760",
+	-- Los objetos usan las imágenes de los ítems clásicos de Roblox (gear y accesorios
+	-- hechos por Roblox): la miniatura del catálogo, con fondo transparente. No hay
+	-- nada que subir ni pagar. (Antes: Linterna 75189748428265, Mapa 85274361470854,
+	-- MapaActualizado 130823752945916, Llave 129444857081036, LlavePersonal
+	-- 71967195785416, Escudo 93048452963760.)
+	Linterna = "rbxthumb://type=Asset&id=116040770&w=420&h=420", -- gear "Flashlight"
+	Mapa = "rbxthumb://type=Asset&id=125013830&w=420&h=420", -- gear "Sevenless' Scroll"
+	MapaActualizado = "rbxthumb://type=Asset&id=14864611&w=420&h=420", -- gear "Compass"
+	Llave = "rbxthumb://type=Asset&id=2506343663&w=420&h=420", -- "Skeleton Back Key"
+	LlavePersonal = "rbxthumb://type=Asset&id=1016142422&w=420&h=420", -- "Golden Wind-Up Key"
+	Escudo = "rbxthumb://type=Asset&id=2257540882&w=420&h=420", -- "Redcliff Back Shield"
 	Vineta = "rbxassetid://120536724510833", -- máscara: oscuro en los bordes
 	Haz = "rbxassetid://132878807293441", -- máscara: el círculo de la linterna
 	Brillo = "rbxassetid://81084255231554", -- el tinte cálido del haz
@@ -902,14 +907,26 @@ Config.FLASHLIGHT_FOG_BONUS = 8 -- casillas extra de visibilidad
 Config.FLASHLIGHT_RADIUS = 0.42 -- tamaño del haz (proporción de la pantalla)
 Config.HUM_VOLUME = 0.03
 
+-- Las miniaturas del catálogo (rbxthumb, 420x420) traen mucho borde vacío: en los
+-- íconos 2D (inventario, ventana de compra, botones) se recorta el centro.
+function Config.cropIcon(img: ImageLabel)
+	if string.find(img.Image, "^rbxthumb") then
+		img.ImageRectOffset = Vector2.new(70, 70)
+		img.ImageRectSize = Vector2.new(280, 280)
+	else
+		img.ImageRectOffset = Vector2.zero
+		img.ImageRectSize = Vector2.zero
+	end
+end
+
 -- Objetos de los huecos (como ITEM_TYPES de la web)
 -- worldWidth: ancho en "alturas de pared" (la web lo mide así)
 Config.ITEMS = {
 	linterna = {
 		name = "懐中電灯",
 		image = "Linterna",
-		aspect = 96 / 256,
-		worldWidth = 0.6,
+		aspect = 1, -- (miniatura cuadrada)
+		worldWidth = 0.45,
 		minColumn = 6,
 		respawnAhead = { 6, 18 },
 		key = "F",
@@ -918,8 +935,8 @@ Config.ITEMS = {
 	mapa = {
 		name = "地図",
 		image = "Mapa",
-		aspect = 112 / 256,
-		worldWidth = 0.55,
+		aspect = 1, -- (miniatura cuadrada)
+		worldWidth = 0.45,
 		minColumn = 45,
 		maxColumn = 90,
 		respawnAhead = { 25, 50 },
@@ -931,7 +948,7 @@ Config.ITEMS = {
 Config.ITEMS.escudo = {
 	name = "盾",
 	image = "Escudo",
-	aspect = 1, -- el dibujo es de 200x200
+	aspect = 1, -- (miniatura cuadrada)
 	worldWidth = 0.45,
 	minColumn = Config.DOOR_COL + 4, -- recién del otro lado de la puerta (después del paso 1000)
 	maxColumn = Config.DOOR_COL + 40,
@@ -943,7 +960,7 @@ Config.ITEMS.escudo = {
 Config.ITEMS.llave = {
 	name = "鍵",
 	image = "Llave",
-	aspect = 112 / 256,
+	aspect = 1, -- (miniatura cuadrada)
 	worldWidth = 0.42,
 	minColumn = 501, -- paso 500
 	maxColumn = 561,
@@ -957,8 +974,8 @@ Config.ITEMS.llave = {
 Config.ITEMS.mapaPlus = {
 	name = "最新の地図",
 	image = "MapaActualizado",
-	aspect = 112 / 256,
-	worldWidth = 0.55,
+	aspect = 1, -- (miniatura cuadrada)
+	worldWidth = 0.45,
 	shopOnly = true,
 	key = "M",
 	hint = "Mで見る：存在を赤く示す",
@@ -966,7 +983,7 @@ Config.ITEMS.mapaPlus = {
 Config.ITEMS.llaveStaff = {
 	name = "従業員の鍵",
 	image = "LlavePersonal",
-	aspect = 112 / 256,
+	aspect = 1, -- (miniatura cuadrada)
 	worldWidth = 0.42,
 	shopOnly = true,
 	hint = "関係者以外立入禁止の扉",
