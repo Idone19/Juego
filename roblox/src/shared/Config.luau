@@ -612,14 +612,17 @@ Config.GATITO = {
 	IMAGE = "rbxassetid://97048896798172",
 	CHANCE = 0.0005,
 	HEAR = 12,
+	-- Maullidos de gatos de verdad, públicos y gratis en la Tienda de creadores
+	-- (antes eran los sintetizados de la web: 118143670176280, 115709912603395,
+	-- 123876455920187, 101127945821387, 125050430534007)
 	MAULLIDOS = {
-		{ id = "rbxassetid://118143670176280", len = 0.85 },
-		{ id = "rbxassetid://115709912603395", len = 0.5 },
-		{ id = "rbxassetid://123876455920187", len = 1.25 },
-		{ id = "rbxassetid://101127945821387", len = 0.65 },
-		{ id = "rbxassetid://125050430534007", len = 0.95 },
+		{ id = "rbxassetid://134699420140804", len = 0.86 }, -- "cat-meow short"
+		{ id = "rbxassetid://136138461897866", len = 1.22 }, -- "Cat Meow"
+		{ id = "rbxassetid://126490792075332", len = 1.0 }, -- "cat purr meow 1"
+		{ id = "rbxassetid://83535348088908", len = 0.74 }, -- "cat meow"
+		{ id = "rbxassetid://122027456708472", len = 0.89 }, -- "cat's meow"
 	},
-	MAULLIDO_K = 1.45,
+	MAULLIDO_K = 1.0, -- (los viejos venían amplificados x1,45)
 }
 -- Temblor (desde el paso 1600)
 Config.TEMBLOR = {
