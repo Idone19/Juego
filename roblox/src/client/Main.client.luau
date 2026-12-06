@@ -164,6 +164,53 @@ task.spawn(function()
 	pcall(function()
 		game:GetService("ContentProvider"):PreloadAsync(list)
 	end)
+
+	-- Después, TODOS los demás sonidos (los de cada entidad, la tienda, los objetos...).
+	-- En Studio ya están guardados en la PC y suenan al toque, pero en Roblox se bajan
+	-- recién cuando se usan: una entidad que dura pocos segundos se iba sin sonar.
+	local seen = {}
+	for _, id in ids do
+		seen[id] = true
+	end
+	local rest = {}
+	local function isSoundKey(k: any): boolean
+		if typeof(k) ~= "string" then
+			return false
+		end
+		local low = string.lower(k)
+		return string.find(low, "sound", 1, true) ~= nil
+			or string.find(low, "sonido", 1, true) ~= nil
+			or low == "sfx"
+			or low == "ids"
+			or k == "SCARE"
+			or k == "ACORDES"
+			or k == "AMBIENTE"
+			or k == "MAULLIDOS"
+	end
+	local function collect(v: any, inSound: boolean, depth: number)
+		if depth > 8 then
+			return
+		end
+		if typeof(v) == "string" then
+			if inSound and string.sub(v, 1, 13) == "rbxassetid://" and not seen[v] then
+				seen[v] = true
+				local snd = Instance.new("Sound")
+				snd.SoundId = v
+				table.insert(rest, snd)
+			end
+		elseif typeof(v) == "table" then
+			for k, child in v do
+				collect(child, inSound or isSoundKey(k), depth + 1)
+			end
+		end
+	end
+	collect(Config, false, 0)
+	-- de a tandas, para no trabar la carga del resto del juego
+	for i = 1, #rest, 12 do
+		pcall(function()
+			game:GetService("ContentProvider"):PreloadAsync(table.move(rest, i, math.min(i + 11, #rest), 1, {}))
+		end)
+	end
 end)
 
 local function playFootstep()
