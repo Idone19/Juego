@@ -728,7 +728,10 @@ Config.NUEVAS = {
 	hueco = {
 		MIN_STEPS = 250,
 		COOLDOWN = { 50, 110 },
-		IMAGE = "rbxassetid://1510958380", -- sonrisa de dientes (decal 1510958388)
+		-- "scary face png" (Tienda de creadores, gratis, fondo transparente): ojos humanos
+		-- muy abiertos y una sonrisa de dientes, flotando en la oscuridad (sin sangre).
+		-- Antes: 1510958380 (sonrisa de dientes dibujada)
+		IMAGE = "rbxthumb://type=Asset&id=16810110096&w=420&h=420",
 		HEIGHT = 0.95,
 		ASPECT = 1,
 		DISTANCE = { 4, 8 },
