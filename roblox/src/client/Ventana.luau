@@ -9,6 +9,7 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local SoundService = game:GetService("SoundService")
 
+local Pantalla = require(script.Parent:WaitForChild("Pantalla"))
 local player = Players.LocalPlayer
 
 local GRAY = Color3.fromRGB(192, 192, 192)
@@ -72,14 +73,9 @@ function Ventana.new(soundId: string)
 	local openedAt = 0
 	local busy = false
 
-	local gui = Instance.new("ScreenGui")
-	gui.ScreenInsets = Enum.ScreenInsets.None -- (toda la pantalla, como el juego)
-	gui.Name = "Oferta"
-	gui.IgnoreGuiInset = true
-	gui.ResetOnSpawn = false
-	gui.DisplayOrder = 30
+	-- (en la lámina delante de la cámara, para que las capturas de Roblox lo graben)
+	local gui = Pantalla.gui("Oferta", 30)
 	gui.Enabled = false
-	gui.Parent = player:WaitForChild("PlayerGui")
 
 	local holder = Instance.new("Frame")
 	holder.BackgroundTransparency = 1

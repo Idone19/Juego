@@ -19,6 +19,7 @@ local Lang = require(Shared:WaitForChild("Lang"))
 local Tactil = require(script.Parent:WaitForChild("Tactil"))
 local L = Lang.t
 
+local Pantalla = require(script.Parent:WaitForChild("Pantalla"))
 local player = Players.LocalPlayer
 
 -- papel viejo, tinta gastada, una sola gota de rojo
@@ -82,13 +83,8 @@ function Menu.new(opts)
 	end)
 
 	-- ── Pantalla ──
-	local gui = Instance.new("ScreenGui")
-	gui.ScreenInsets = Enum.ScreenInsets.None -- (toda la pantalla, como el juego)
-	gui.Name = "Menu"
-	gui.IgnoreGuiInset = true
-	gui.ResetOnSpawn = false
-	gui.DisplayOrder = 50
-	gui.Parent = player:WaitForChild("PlayerGui")
+	-- (en la lámina delante de la cámara, para que las capturas de Roblox lo graben)
+	local gui = Pantalla.gui("Menu", 50)
 
 	-- la zona 4:3 del juego (el menú vive adentro, como el HUD)
 	local view = Instance.new("Frame")

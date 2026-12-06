@@ -13,7 +13,6 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local StarterGui = game:GetService("StarterGui")
 local Lighting = game:GetService("Lighting")
-local GuiService = game:GetService("GuiService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
@@ -23,6 +22,7 @@ local L = Lang.t -- traduce una frase al idioma elegido (ver Lang.luau)
 local Menu = require(script.Parent:WaitForChild("Menu"))
 local Ventana = require(script.Parent:WaitForChild("Ventana"))
 local Tactil = require(script.Parent:WaitForChild("Tactil"))
+local Pantalla = require(script.Parent:WaitForChild("Pantalla"))
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
@@ -590,119 +590,12 @@ end
 -- ─────────────────────────────────────────────────────────────
 -- PANTALLA
 -- ─────────────────────────────────────────────────────────────
--- ── Pantalla en el mundo ──
--- Las capturas de Roblox (videos para Momentos) no graban la interfaz en pantalla
--- (ScreenGui). Por eso las capas que son parte de cómo se ve el juego (oscuridad,
--- linterna, sustos, muerte...) van en una lámina invisible pegada delante de la
--- cámara: para el jugador se ve igual, pero Roblox la graba como parte del mundo.
--- Las que se tocan o se leen (HUD, botones, menú, tienda, diálogos) siguen en pantalla.
-local WORLD_LAYERS = {
-	Oscuridad = true, Devoradora = true, Eventos = true, Parpados = true, Marco = true,
-	Cartel = true, Alucinacion = true, Asaltador = true, AvisoEntidad = true,
-	Sancion = true, Escudo = true, Puerta = true, Muerte = true,
-}
-local WORLD_SCREEN_DIST = 0.2 -- (studs delante de la cámara; el plano cercano está a 0.1)
--- mide el tamaño real de la pantalla entera (lo que ocupaba un ScreenGui sin márgenes)
-local screenMeasure = Instance.new("ScreenGui")
-screenMeasure.Name = "MedidaPantalla"
-screenMeasure.IgnoreGuiInset = true
-screenMeasure.ScreenInsets = Enum.ScreenInsets.None
-screenMeasure.ResetOnSpawn = false
-screenMeasure.Parent = player:WaitForChild("PlayerGui")
-local worldScreen = Instance.new("Part")
-worldScreen.Name = "PantallaMundo"
-worldScreen.Anchored = true
-worldScreen.CanCollide = false
-worldScreen.CanQuery = false
-worldScreen.CanTouch = false
-worldScreen.CastShadow = false
-worldScreen.Transparency = 1
-worldScreen.Size = Vector3.new(1, 1, 0.01)
-worldScreen.Parent = camera
-local worldGuis: { SurfaceGui } = {}
-
-local function screenSize(): Vector2
-	local vp = screenMeasure.AbsoluteSize
-	if vp.X <= 0 or vp.Y <= 0 then
-		vp = camera.ViewportSize
-	end
-	return vp
-end
-
--- pone la lámina justo delante de la cámara, cubriendo exactamente lo que se ve
-local function placeWorldScreen()
-	local vp = screenSize()
-	if vp.X <= 0 or vp.Y <= 0 then
-		return
-	end
-	-- Las esquinas de la pantalla se proyectan con la cámara misma (no con la cuenta
-	-- del FOV): en el Roblox de verdad el área 3D y la pantalla entera no siempre
-	-- miden lo mismo, y así la lámina calza justo con los píxeles de la pantalla.
-	-- (las posiciones de la interfaz están corridas por la barra de arriba de Roblox:
-	-- se pasan a coordenadas de la vista 3D sumándole ese margen)
-	local inset = GuiService:GetGuiInset()
-	local origin = screenMeasure.AbsolutePosition + inset
-	local cf = camera.CFrame
-	local function corner(px: number, py: number): Vector3
-		local ray = camera:ViewportPointToRay(px, py, 0)
-		local dir = cf:VectorToObjectSpace(ray.Direction)
-		if dir.Z > -1e-4 then
-			return Vector3.zero
-		end
-		return dir * (WORLD_SCREEN_DIST / -dir.Z) -- (en el plano a esa distancia, visto desde la cámara)
-	end
-	local tl = corner(origin.X, origin.Y)
-	local br = corner(origin.X + vp.X, origin.Y + vp.Y)
-	local w, h = math.abs(br.X - tl.X), math.abs(br.Y - tl.Y)
-	if w <= 0 or h <= 0 then
-		return
-	end
-	worldScreen.Size = Vector3.new(w, h, 0.01)
-	worldScreen.CFrame = cf * CFrame.new((tl.X + br.X) / 2, (tl.Y + br.Y) / 2, -WORLD_SCREEN_DIST)
-	for _, g in worldGuis do
-		if g.CanvasSize ~= vp then
-			g.CanvasSize = vp
-		end
-	end
-end
-camera:GetPropertyChangedSignal("CFrame"):Connect(placeWorldScreen)
-camera:GetPropertyChangedSignal("FieldOfView"):Connect(placeWorldScreen)
-screenMeasure:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeWorldScreen)
-
-local function worldGui(name: string, order: number): SurfaceGui
-	local g = Instance.new("SurfaceGui")
-	g.Name = name
-	g.Adornee = worldScreen
-	g.Face = Enum.NormalId.Back -- (la cara que mira a la cámara)
-	g.AlwaysOnTop = true
-	g.LightInfluence = 0
-	g.Brightness = 1
-	g.MaxDistance = 0
-	g.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-	g.CanvasSize = screenSize()
-	g.ZOffset = order -- (el orden entre capas, como DisplayOrder)
-	g.ClipsDescendants = true
-	g.ResetOnSpawn = false
-	g:SetAttribute("CapaDePantalla", true)
-	g.Parent = player:WaitForChild("PlayerGui")
-	table.insert(worldGuis, g)
-	return g
-end
-
-local function screenGui(name: string, order: number): any
-	if WORLD_LAYERS[name] then
-		return worldGui(name, order)
-	end
-	local g = Instance.new("ScreenGui")
-	g.Name = name
-	g.IgnoreGuiInset = true
-	-- toda la pantalla, también debajo de la muesca del celular (el juego deja
-	-- franjas libres arriba y abajo por su cuenta)
-	g.ScreenInsets = Enum.ScreenInsets.None
-	g.ResetOnSpawn = false
-	g.DisplayOrder = order
-	g.Parent = player:WaitForChild("PlayerGui")
-	return g
+-- Toda la interfaz va en una lámina delante de la cámara (ver Pantalla.luau):
+-- así las capturas de Roblox la graban
+local screenMeasure = Pantalla.measure
+local screenSize = Pantalla.size
+local function screenGui(name: string, order: number): SurfaceGui
+	return Pantalla.gui(name, order)
 end
 
 local function frame(parent: Instance, color: Color3, transparency: number): Frame
@@ -768,8 +661,10 @@ for i = 1, 2 do
 		local img = Instance.new("ImageLabel")
 		img.BackgroundTransparency = 1
 		img.Image = Config.IMAGES.MarcoOjos
-		img.ImageColor3 = Color3.fromRGB(120, 40, 40)
-		img.ImageTransparency = 0.55
+		-- (más fuerte que en un ScreenGui: en la lámina del mundo los oscuros se ven
+		-- más apagados; así queda como antes)
+		img.ImageColor3 = Color3.fromRGB(150, 45, 45)
+		img.ImageTransparency = 0.1
 		img.ScaleType = Enum.ScaleType.Tile
 		img.TileSize = UDim2.fromOffset(170, 170)
 		img.Size = UDim2.fromScale(1, 1)
@@ -1055,23 +950,24 @@ end
 -- pasillo (solo las que ya se construyeron), y vos sos tu cara con una flechita.
 local MINIMAP_COLS = 18
 local MINIMAP_BEHIND = 5
-local mcell = 13
+local mcell = 10
 local minimapSize = MINIMAP_COLS * mcell
-local mapPanel = frame(view, Color3.fromRGB(8, 5, 5), 0.25)
+local mapPanel = frame(view, Color3.fromRGB(6, 4, 4), 0.45)
 mapPanel.Position = UDim2.fromOffset(20, 20)
-mapPanel.Size = UDim2.fromOffset(minimapSize + 16, Config.MAP_H * mcell + 16)
+mapPanel.Size = UDim2.fromOffset(minimapSize + 16, Config.MAP_H * mcell + 16) -- (8 de margen)
 do
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0, 6)
 	corner.Parent = mapPanel
 	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(90, 22, 22)
-	stroke.Thickness = 2
+	stroke.Color = Color3.fromRGB(48, 16, 16)
+	stroke.Thickness = 1
+	stroke.Transparency = 0.3
 	stroke.Parent = mapPanel
 end
-local MAP_WALL = Color3.fromRGB(223, 228, 220)
-local MAP_DOOR = Color3.fromRGB(200, 135, 58)
-local MAP_FLOOR = Color3.fromRGB(17, 22, 18)
+local MAP_WALL = Color3.fromRGB(120, 118, 112) -- (apagados: que no encandilen sobre el pasillo oscuro)
+local MAP_DOOR = Color3.fromRGB(120, 84, 44)
+local MAP_FLOOR = Color3.fromRGB(12, 14, 12)
 local mapCells = {}
 for y = 0, Config.MAP_H - 1 do
 	for i = 0, MINIMAP_COLS - 1 do
@@ -1080,6 +976,9 @@ for y = 0, Config.MAP_H - 1 do
 		f.BorderSizePixel = 0
 		f.ScaleType = Enum.ScaleType.Crop
 		f.Image = ""
+		f.ImageColor3 = Color3.fromRGB(150, 140, 130) -- (las imágenes también, más tenues)
+		f.ImageTransparency = 0.15
+		f.BackgroundTransparency = 0.15
 		f.Position = UDim2.fromOffset(8 + i * mcell, 8 + y * mcell)
 		f.Size = UDim2.fromOffset(mcell - 1, mcell - 1)
 		f.Parent = mapPanel
@@ -1119,11 +1018,11 @@ local function dot(color: Color3, size: number): Frame
 	return f
 end
 -- vos: tu cara (la foto de tu avatar) en un círculo, con una flechita que dice hacia dónde mirás
-local ME_SIZE = 18
+local ME_SIZE = 14
 local meDot = Instance.new("ImageLabel")
 meDot.AnchorPoint = Vector2.new(0.5, 0.5)
 meDot.Size = UDim2.fromOffset(ME_SIZE, ME_SIZE)
-meDot.BackgroundColor3 = Color3.fromRGB(255, 77, 77)
+meDot.BackgroundColor3 = Color3.fromRGB(200, 70, 70)
 meDot.BorderSizePixel = 0
 meDot.ScaleType = Enum.ScaleType.Crop
 meDot.ZIndex = 5
@@ -1134,8 +1033,8 @@ do
 	corner.Parent = meDot
 end
 local meRing = Instance.new("UIStroke")
-meRing.Thickness = 2
-meRing.Color = Color3.fromRGB(255, 77, 77)
+meRing.Thickness = 1.5
+meRing.Color = Color3.fromRGB(200, 70, 70)
 meRing.Parent = meDot
 task.spawn(function()
 	local ok, img = pcall(function()
@@ -1145,11 +1044,11 @@ task.spawn(function()
 		meDot.Image = img
 	end
 end)
-local meLine = label(mapPanel, "▶", 13) -- la flechita
+local meLine = label(mapPanel, "▶", 10) -- la flechita
 meLine.AnchorPoint = Vector2.new(0.5, 0.5)
 meLine.AutomaticSize = Enum.AutomaticSize.None
-meLine.Size = UDim2.fromOffset(14, 14)
-meLine.TextColor3 = Color3.fromRGB(255, 77, 77)
+meLine.Size = UDim2.fromOffset(11, 11)
+meLine.TextColor3 = Color3.fromRGB(200, 70, 70)
 meLine.TextStrokeTransparency = 0.3
 meLine.TextStrokeColor3 = BLACK
 meLine.ZIndex = 6
@@ -1188,7 +1087,7 @@ local function updateMinimap()
 		if not it.picked and col >= 0 and col < MINIMAP_COLS then
 			n += 1
 			if not itemDots[n] then
-				itemDots[n] = dot(Color3.fromRGB(255, 214, 10), math.max(3.6, mcell * 0.64))
+				itemDots[n] = dot(Color3.fromRGB(205, 170, 45), math.max(3.6, mcell * 0.64))
 			end
 			local d = itemDots[n]
 			d.Visible = true
@@ -1274,7 +1173,7 @@ local function updateMinimap()
 	threatLabels[1].TextTransparency = 1 - (0.4 + 0.6 * blink)
 	threatLabels[2].TextTransparency = 1 - (0.4 + 0.6 * blink)
 	-- vos: rojo en el mapa común; blanco en el actualizado (para no confundirte)
-	local meColor = if upgraded then Color3.new(1, 1, 1) else Color3.fromRGB(255, 77, 77)
+	local meColor = if upgraded then Color3.fromRGB(215, 210, 200) else Color3.fromRGB(200, 70, 70)
 	meDot.BackgroundColor3 = meColor
 	meRing.Color = meColor
 	meLine.TextColor3 = meColor
@@ -1283,7 +1182,7 @@ local function updateMinimap()
 	local py = 8 + state.y * mcell
 	meDot.Position = UDim2.fromOffset(px, py)
 	local a = state.angle + state.lookOffset
-	local r = ME_SIZE / 2 + 6
+	local r = ME_SIZE / 2 + 5
 	meLine.Position = UDim2.fromOffset(px + math.cos(a) * r, py + math.sin(a) * r)
 	meLine.Rotation = math.deg(a)
 end
