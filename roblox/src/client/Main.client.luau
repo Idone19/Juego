@@ -13,6 +13,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local StarterGui = game:GetService("StarterGui")
 local Lighting = game:GetService("Lighting")
+local GuiService = game:GetService("GuiService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
@@ -634,9 +635,30 @@ local function placeWorldScreen()
 	if vp.X <= 0 or vp.Y <= 0 then
 		return
 	end
-	local h = 2 * WORLD_SCREEN_DIST * math.tan(math.rad(camera.FieldOfView) / 2)
-	worldScreen.Size = Vector3.new(h * vp.X / vp.Y, h, 0.01)
-	worldScreen.CFrame = camera.CFrame * CFrame.new(0, 0, -WORLD_SCREEN_DIST)
+	-- Las esquinas de la pantalla se proyectan con la cámara misma (no con la cuenta
+	-- del FOV): en el Roblox de verdad el área 3D y la pantalla entera no siempre
+	-- miden lo mismo, y así la lámina calza justo con los píxeles de la pantalla.
+	-- (las posiciones de la interfaz están corridas por la barra de arriba de Roblox:
+	-- se pasan a coordenadas de la vista 3D sumándole ese margen)
+	local inset = GuiService:GetGuiInset()
+	local origin = screenMeasure.AbsolutePosition + inset
+	local cf = camera.CFrame
+	local function corner(px: number, py: number): Vector3
+		local ray = camera:ViewportPointToRay(px, py, 0)
+		local dir = cf:VectorToObjectSpace(ray.Direction)
+		if dir.Z > -1e-4 then
+			return Vector3.zero
+		end
+		return dir * (WORLD_SCREEN_DIST / -dir.Z) -- (en el plano a esa distancia, visto desde la cámara)
+	end
+	local tl = corner(origin.X, origin.Y)
+	local br = corner(origin.X + vp.X, origin.Y + vp.Y)
+	local w, h = math.abs(br.X - tl.X), math.abs(br.Y - tl.Y)
+	if w <= 0 or h <= 0 then
+		return
+	end
+	worldScreen.Size = Vector3.new(w, h, 0.01)
+	worldScreen.CFrame = cf * CFrame.new((tl.X + br.X) / 2, (tl.Y + br.Y) / 2, -WORLD_SCREEN_DIST)
 	for _, g in worldGuis do
 		if g.CanvasSize ~= vp then
 			g.CanvasSize = vp
@@ -1029,21 +1051,62 @@ local function updateInventory(dt: number)
 end
 
 -- ── Minimapa (arriba a la izquierda) ──
-local MINIMAP_COLS = 24
-local MINIMAP_BEHIND = 6
-local minimapSize = 160
-local mcell = minimapSize / MINIMAP_COLS
-local mapPanel = frame(view, BLACK, 0.58)
+-- Cada cuadrado de pared muestra en chiquito la imagen que tiene esa pared en el
+-- pasillo (solo las que ya se construyeron), y vos sos tu cara con una flechita.
+local MINIMAP_COLS = 18
+local MINIMAP_BEHIND = 5
+local mcell = 13
+local minimapSize = MINIMAP_COLS * mcell
+local mapPanel = frame(view, Color3.fromRGB(8, 5, 5), 0.25)
 mapPanel.Position = UDim2.fromOffset(20, 20)
-mapPanel.Size = UDim2.fromOffset(minimapSize + 18, Config.MAP_H * mcell + 18)
+mapPanel.Size = UDim2.fromOffset(minimapSize + 16, Config.MAP_H * mcell + 16)
+do
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = mapPanel
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(90, 22, 22)
+	stroke.Thickness = 2
+	stroke.Parent = mapPanel
+end
+local MAP_WALL = Color3.fromRGB(223, 228, 220)
+local MAP_DOOR = Color3.fromRGB(200, 135, 58)
+local MAP_FLOOR = Color3.fromRGB(17, 22, 18)
 local mapCells = {}
 for y = 0, Config.MAP_H - 1 do
 	for i = 0, MINIMAP_COLS - 1 do
-		local f = frame(mapPanel, BLACK, 0)
+		local f = Instance.new("ImageLabel")
+		f.BackgroundColor3 = MAP_FLOOR
+		f.BorderSizePixel = 0
+		f.ScaleType = Enum.ScaleType.Crop
+		f.Image = ""
 		f.Position = UDim2.fromOffset(8 + i * mcell, 8 + y * mcell)
 		f.Size = UDim2.fromOffset(mcell - 1, mcell - 1)
+		f.Parent = mapPanel
 		mapCells[y * MINIMAP_COLS + i] = f
 	end
+end
+-- la imagen que se ve de una pared ya construida (la del lado que da al pasillo)
+local function wallImage(cx: number, cy: number): string
+	local part = wallParts[cx * 10 + cy]
+	if not part or not part.Parent then
+		return ""
+	end
+	local want = if Corridor.tileAt(cx, cy + 1) == "." then Enum.NormalId.Back
+		elseif Corridor.tileAt(cx, cy - 1) == "." then Enum.NormalId.Front
+		else nil
+	local any = ""
+	for _, d in part:GetChildren() do
+		if d:IsA("Decal") and d.Texture ~= "" and d.Transparency < 1 then
+			if d.Face == want then
+				return d.Texture
+			end
+			if any == "" then
+				any = d.Texture
+			end
+		end
+	end
+	return any
 end
 local function dot(color: Color3, size: number): Frame
 	local f = frame(mapPanel, color, 0)
@@ -1055,11 +1118,41 @@ local function dot(color: Color3, size: number): Frame
 	corner.Parent = f
 	return f
 end
-local meDot = dot(Color3.fromRGB(255, 77, 77), 8)
-local meLine = frame(mapPanel, Color3.fromRGB(255, 77, 77), 0)
+-- vos: tu cara (la foto de tu avatar) en un círculo, con una flechita que dice hacia dónde mirás
+local ME_SIZE = 18
+local meDot = Instance.new("ImageLabel")
+meDot.AnchorPoint = Vector2.new(0.5, 0.5)
+meDot.Size = UDim2.fromOffset(ME_SIZE, ME_SIZE)
+meDot.BackgroundColor3 = Color3.fromRGB(255, 77, 77)
+meDot.BorderSizePixel = 0
+meDot.ScaleType = Enum.ScaleType.Crop
+meDot.ZIndex = 5
+meDot.Parent = mapPanel
+do
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(1, 0)
+	corner.Parent = meDot
+end
+local meRing = Instance.new("UIStroke")
+meRing.Thickness = 2
+meRing.Color = Color3.fromRGB(255, 77, 77)
+meRing.Parent = meDot
+task.spawn(function()
+	local ok, img = pcall(function()
+		return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+	end)
+	if ok and img then
+		meDot.Image = img
+	end
+end)
+local meLine = label(mapPanel, "▶", 13) -- la flechita
 meLine.AnchorPoint = Vector2.new(0.5, 0.5)
-meLine.Size = UDim2.fromOffset(12, 1)
-meLine.ZIndex = 3
+meLine.AutomaticSize = Enum.AutomaticSize.None
+meLine.Size = UDim2.fromOffset(14, 14)
+meLine.TextColor3 = Color3.fromRGB(255, 77, 77)
+meLine.TextStrokeTransparency = 0.3
+meLine.TextStrokeColor3 = BLACK
+meLine.ZIndex = 6
 local itemDots = {}
 -- Mapa actualizado: entidades en rojo parpadeante (la lista la arma el juego más abajo)
 local minimapThreats = { list = function()
@@ -1077,11 +1170,14 @@ local function updateMinimap()
 	local startCol = math.floor(state.x) - MINIMAP_BEHIND
 	for y = 0, Config.MAP_H - 1 do
 		for i = 0, MINIMAP_COLS - 1 do
-			local tile = Corridor.tileAt(startCol + i, y)
-			mapCells[y * MINIMAP_COLS + i].BackgroundColor3 = if tile == "#"
-				then Color3.fromRGB(223, 228, 220)
-				elseif tile == "D" then Color3.fromRGB(200, 135, 58)
-				else Color3.fromRGB(17, 22, 18)
+			local cx = startCol + i
+			local tile = Corridor.tileAt(cx, y)
+			local cell = mapCells[y * MINIMAP_COLS + i]
+			cell.BackgroundColor3 = if tile == "#" then MAP_WALL elseif tile == "D" then MAP_DOOR else MAP_FLOOR
+			local img = if tile == "#" then wallImage(cx, y) else ""
+			if cell.Image ~= img then
+				cell.Image = img
+			end
 		end
 	end
 	-- puntos amarillos: objetos sin recoger (laten suavemente)
@@ -1180,13 +1276,15 @@ local function updateMinimap()
 	-- vos: rojo en el mapa común; blanco en el actualizado (para no confundirte)
 	local meColor = if upgraded then Color3.new(1, 1, 1) else Color3.fromRGB(255, 77, 77)
 	meDot.BackgroundColor3 = meColor
-	meLine.BackgroundColor3 = meColor
+	meRing.Color = meColor
+	meLine.TextColor3 = meColor
 	-- vos y hacia dónde mirás
 	local px = 8 + (state.x - startCol) * mcell
 	local py = 8 + state.y * mcell
 	meDot.Position = UDim2.fromOffset(px, py)
 	local a = state.angle + state.lookOffset
-	meLine.Position = UDim2.fromOffset(px + math.cos(a) * 6, py + math.sin(a) * 6)
+	local r = ME_SIZE / 2 + 6
+	meLine.Position = UDim2.fromOffset(px + math.cos(a) * r, py + math.sin(a) * r)
 	meLine.Rotation = math.deg(a)
 end
 
