@@ -698,16 +698,18 @@ Config.NUEVAS = {
 		SCARE_DURATION = 2.4,
 		HINT = "……照らして",
 	},
-	-- El Colgado: baja colgando del techo unas casillas adelante. Escondete en un hueco
-	-- antes de que caiga (6 s). Si pasás por debajo, cae enseguida.
+	-- El Colgado: se lo ve siempre a lo lejos, adelante, bajando del techo cabeza abajo.
+	-- Nunca lo alcanzás (se mantiene a DISTANCE casillas). Si toca el piso y no estás
+	-- escondido en un hueco, te mata.
 	colgado = {
 		MIN_STEPS = 550,
 		COOLDOWN = { 80, 160 },
 		IMAGE = "rbxassetid://9586201283", -- niña de pelo largo (decal 9586201292)
 		HEIGHT = 3.0,
 		ASPECT = 420 / 256,
-		AHEAD = 3,
-		WARN = 6,
+		DISTANCE = 6, -- casillas adelante: lejos, pero bien a la vista
+		FALL = 8, -- segundos desde que asoma del techo hasta que toca el piso
+		NICHE_RANGE = 12, -- solo aparece si hay un hueco libre a esta distancia como mucho
 		SOUNDS = {
 			Presencia = "rbxassetid://9118714001", -- sogas que crujen (Pro Sound Effects)
 			Risa = "rbxassetid://9114571613", -- risita (cuando no te encuentra)

@@ -7886,8 +7886,19 @@ end
 				e.y = CY + 0.5
 				e.phase = "camina"
 			elseif id == "colgado" then
-				e.cellX = math.floor(state.x) + cfg.AHEAD
-				e.x = e.cellX + 0.5
+				-- tiene que haber dónde esconderse antes de que toque el piso
+				local px = math.floor(state.x)
+				local found = false
+				for cx = px, px + cfg.NICHE_RANGE do
+					if freeNiche(cx) then
+						found = true
+						break
+					end
+				end
+				if not found then
+					return false
+				end
+				e.x = state.x + cfg.DISTANCE
 				e.y = CY + 0.5
 				e.phase = "baja"
 			elseif id == "hueco" then
@@ -8016,8 +8027,9 @@ end
 					end
 					return
 				end
-				local under = math.floor(state.x) >= e.cellX
-				if e.t >= cfg.WARN or under then
+				-- siempre a lo lejos: avanza con vos, nunca lo alcanzás
+				e.x = state.x + cfg.DISTANCE
+				if e.t >= cfg.FALL then -- tocó el piso
 					if isPlayerHidden() then
 						-- cae, no te encuentra y se va riendo
 						e.phase = "se_va"
@@ -8182,9 +8194,9 @@ end
 			elseif e.id == "colgado" then
 				-- cabeza abajo, colgando y balanceándose; baja de a poco
 				cardImg.Rotation = 180 + math.sin(now() * 1.7) * 8
-				local k = if e.phase == "baja" then math.min(1, e.t / cfg.WARN) else 1
-				-- de arriba de las paredes hasta que la cabeza queda a la altura de tus ojos
-				y = if e.phase == "se_va" then hgt / 2 - math.min(1, e.t / 0.25) * hgt * 0.5 else H * (1.7 - 1.45 * k) + hgt / 2
+				local k = if e.phase == "baja" then math.min(1, e.t / cfg.FALL) else 1
+				-- asoma la cabeza del techo y baja (cada vez más rápido) hasta tocar el piso
+				y = if e.phase == "se_va" then hgt / 2 - math.min(1, e.t / 0.25) * hgt * 0.5 else H * 0.92 * (1 - k ^ 1.4) + hgt / 2
 				if e.phase == "se_va" then
 					cardImg.ImageTransparency = math.clamp((e.t - 0.6) / 0.8, 0, 1)
 				end
@@ -8223,7 +8235,7 @@ end
 			-- la niebla la oscurece un poco (menos que al resto: se la ve venir)
 			local fogCells = Lighting.FogEnd / C
 			local d = math.abs(e.x - state.x)
-			cardImg.ImageColor3 = if e.id == "novia" then Color3.new(1, 1, 1) else shadeFor(math.min(0.3, d / fogCells * 0.3))
+			cardImg.ImageColor3 = if e.id == "novia" or e.id == "colgado" then Color3.new(1, 1, 1) else shadeFor(math.min(0.3, d / fogCells * 0.3))
 			card.Parent = workspace
 		end
 
