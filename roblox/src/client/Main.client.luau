@@ -34,6 +34,10 @@ local UI_FONT = Font.fromName("RobotoMono")
 pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false)
 end)
+-- ...pero las Capturas sí, para que los jugadores puedan grabar clips y subirlos a Momentos
+pcall(function()
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Captures, true)
+end)
 
 Lighting.FogColor = Color3.new(0, 0, 0)
 Lighting.FogStart = 0
