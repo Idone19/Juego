@@ -1138,6 +1138,26 @@ local function layoutScreen()
 	local tanH = math.tan(math.rad(Config.HORIZONTAL_FOV / 2))
 	local tanV = tanH / Config.SCREEN_ASPECT
 	local w, h
+	-- MODO FOTO (solo para sacar capturas en Studio): workspace:SetAttribute("PruebaFoto", true)
+	-- -> el pasillo ocupa toda la pantalla y no se ve ninguna interfaz (ni el marco de ojos)
+	local photo = workspace:GetAttribute("PruebaFoto") == true
+	if photo or hud:GetAttribute("Foto") then
+		hud.Enabled = not photo
+		hud:SetAttribute("Foto", if photo then true else nil)
+	end
+	if photo then
+		w, h = vp.X, vp.Y
+		camera.FieldOfView = math.deg(2 * math.atan(tanH / aspect))
+		for _, b in bars do
+			b.Size = UDim2.fromOffset(0, 0)
+		end
+		viewW, viewH = w, h
+		view.Position = UDim2.fromOffset(0, 0)
+		view.Size = UDim2.fromOffset(w, h)
+		darkView.Position = UDim2.fromOffset(0, 0)
+		darkView.Size = UDim2.fromOffset(w, h)
+		return
+	end
 	if aspect >= Config.SCREEN_ASPECT then
 		h = vp.Y
 		w = h * Config.SCREEN_ASPECT
@@ -4631,7 +4651,7 @@ end
 
 		function updateGameOver()
 			deathGui.Enabled = gameOver ~= nil
-			hud.Enabled = gameOver == nil
+			hud.Enabled = gameOver == nil and workspace:GetAttribute("PruebaFoto") ~= true -- (modo foto: sin interfaz)
 			darkGui.Enabled = gameOver == nil
 			if not gameOver then
 				return
