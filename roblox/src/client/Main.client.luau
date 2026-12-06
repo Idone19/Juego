@@ -23,6 +23,7 @@ local Menu = require(script.Parent:WaitForChild("Menu"))
 local Ventana = require(script.Parent:WaitForChild("Ventana"))
 local Tactil = require(script.Parent:WaitForChild("Tactil"))
 local Pantalla = require(script.Parent:WaitForChild("Pantalla"))
+local Social = require(script.Parent:WaitForChild("Social"))
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
@@ -5907,6 +5908,8 @@ end
 				world.Parent = nil -- el pasillo no se ve desde acá
 				itemsFolder.Parent = nil
 				gameMode = "tienda"
+				-- tienda social: los que están en esta misma tienda se ven y se hablan
+				Social.enter(if shopVisit then shopVisit.col else Config.DOOR_COL)
 				dialogue = nil
 				state.x = TIENDA.START.x
 				state.y = TIENDA.START.y
@@ -5941,6 +5944,7 @@ end
 				intro = nil
 				dialogue = nil
 				gameMode = "pasillo"
+				Social.leave()
 				if folder then
 					folder.Parent = nil
 				end
@@ -6513,6 +6517,7 @@ end
 				world.Parent = workspace
 				itemsFolder.Parent = workspace
 				gameMode = "pasillo"
+				Social.leave()
 			end
 
 			return api
