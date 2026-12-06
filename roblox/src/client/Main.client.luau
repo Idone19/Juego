@@ -8964,6 +8964,52 @@ end
 	virtualKeys.press = pressKey
 	virtualKeys.release = releaseKey
 
+	-- Modo de prueba: workspace:SetAttribute("PruebaHueco", 40) -> deja en "PruebaHuecoEn" el
+	-- primer hueco desde esa columna y de qué lado está ("52 A")
+	workspace:GetAttributeChangedSignal("PruebaHueco"):Connect(function()
+		local from = workspace:GetAttribute("PruebaHueco")
+		if typeof(from) ~= "number" then
+			return
+		end
+		workspace:SetAttribute("PruebaHueco", nil)
+		for cx = math.floor(from), math.floor(from) + 60 do
+			for key, look in LOOK_KEYS do
+				if look.row and Corridor.isOpen(cx, look.row) then
+					workspace:SetAttribute("PruebaHuecoEn", string.format("%d %s", cx, key.Name))
+					return
+				end
+			end
+		end
+		workspace:SetAttribute("PruebaHuecoEn", "ninguno")
+	end)
+
+	-- Modo de prueba (para grabar videos en Studio): workspace:SetAttribute("PruebaTecla", "W")
+	-- toca esa tecla; "+A" la deja apretada y "-A" la suelta
+	workspace:GetAttributeChangedSignal("PruebaTecla"):Connect(function()
+		local v = workspace:GetAttribute("PruebaTecla")
+		if typeof(v) ~= "string" or v == "" then
+			return
+		end
+		workspace:SetAttribute("PruebaTecla", nil)
+		local mode, name = string.match(v, "^([%+%-]?)(%w+)$")
+		local ok, key = pcall(function()
+			return (Enum.KeyCode :: any)[name]
+		end)
+		if not ok or not key then
+			return
+		end
+		if mode == "+" then
+			virtualKeys.held[key] = true
+			pressKey(key)
+		elseif mode == "-" then
+			virtualKeys.held[key] = nil
+			releaseKey(key)
+		else
+			pressKey(key)
+			releaseKey(key)
+		end
+	end)
+
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed or input.KeyCode == Enum.KeyCode.Unknown then
 			return
