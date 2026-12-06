@@ -589,7 +589,88 @@ end
 -- ─────────────────────────────────────────────────────────────
 -- PANTALLA
 -- ─────────────────────────────────────────────────────────────
-local function screenGui(name: string, order: number): ScreenGui
+-- ── Pantalla en el mundo ──
+-- Las capturas de Roblox (videos para Momentos) no graban la interfaz en pantalla
+-- (ScreenGui). Por eso las capas que son parte de cómo se ve el juego (oscuridad,
+-- linterna, sustos, muerte...) van en una lámina invisible pegada delante de la
+-- cámara: para el jugador se ve igual, pero Roblox la graba como parte del mundo.
+-- Las que se tocan o se leen (HUD, botones, menú, tienda, diálogos) siguen en pantalla.
+local WORLD_LAYERS = {
+	Oscuridad = true, Devoradora = true, Eventos = true, Parpados = true, Marco = true,
+	Cartel = true, Alucinacion = true, Asaltador = true, AvisoEntidad = true,
+	Sancion = true, Escudo = true, Puerta = true, Muerte = true,
+}
+local WORLD_SCREEN_DIST = 0.2 -- (studs delante de la cámara; el plano cercano está a 0.1)
+-- mide el tamaño real de la pantalla entera (lo que ocupaba un ScreenGui sin márgenes)
+local screenMeasure = Instance.new("ScreenGui")
+screenMeasure.Name = "MedidaPantalla"
+screenMeasure.IgnoreGuiInset = true
+screenMeasure.ScreenInsets = Enum.ScreenInsets.None
+screenMeasure.ResetOnSpawn = false
+screenMeasure.Parent = player:WaitForChild("PlayerGui")
+local worldScreen = Instance.new("Part")
+worldScreen.Name = "PantallaMundo"
+worldScreen.Anchored = true
+worldScreen.CanCollide = false
+worldScreen.CanQuery = false
+worldScreen.CanTouch = false
+worldScreen.CastShadow = false
+worldScreen.Transparency = 1
+worldScreen.Size = Vector3.new(1, 1, 0.01)
+worldScreen.Parent = camera
+local worldGuis: { SurfaceGui } = {}
+
+local function screenSize(): Vector2
+	local vp = screenMeasure.AbsoluteSize
+	if vp.X <= 0 or vp.Y <= 0 then
+		vp = camera.ViewportSize
+	end
+	return vp
+end
+
+-- pone la lámina justo delante de la cámara, cubriendo exactamente lo que se ve
+local function placeWorldScreen()
+	local vp = screenSize()
+	if vp.X <= 0 or vp.Y <= 0 then
+		return
+	end
+	local h = 2 * WORLD_SCREEN_DIST * math.tan(math.rad(camera.FieldOfView) / 2)
+	worldScreen.Size = Vector3.new(h * vp.X / vp.Y, h, 0.01)
+	worldScreen.CFrame = camera.CFrame * CFrame.new(0, 0, -WORLD_SCREEN_DIST)
+	for _, g in worldGuis do
+		if g.CanvasSize ~= vp then
+			g.CanvasSize = vp
+		end
+	end
+end
+camera:GetPropertyChangedSignal("CFrame"):Connect(placeWorldScreen)
+camera:GetPropertyChangedSignal("FieldOfView"):Connect(placeWorldScreen)
+screenMeasure:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeWorldScreen)
+
+local function worldGui(name: string, order: number): SurfaceGui
+	local g = Instance.new("SurfaceGui")
+	g.Name = name
+	g.Adornee = worldScreen
+	g.Face = Enum.NormalId.Back -- (la cara que mira a la cámara)
+	g.AlwaysOnTop = true
+	g.LightInfluence = 0
+	g.Brightness = 1
+	g.MaxDistance = 0
+	g.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	g.CanvasSize = screenSize()
+	g.ZOffset = order -- (el orden entre capas, como DisplayOrder)
+	g.ClipsDescendants = true
+	g.ResetOnSpawn = false
+	g:SetAttribute("CapaDePantalla", true)
+	g.Parent = player:WaitForChild("PlayerGui")
+	table.insert(worldGuis, g)
+	return g
+end
+
+local function screenGui(name: string, order: number): any
+	if WORLD_LAYERS[name] then
+		return worldGui(name, order)
+	end
 	local g = Instance.new("ScreenGui")
 	g.Name = name
 	g.IgnoreGuiInset = true
@@ -1129,10 +1210,7 @@ end)
 local function layoutScreen()
 	-- (en un iPhone camera.ViewportSize deja afuera la muesca y la barra de inicio,
 	-- pero el pasillo se dibuja en toda la pantalla: se usa el tamaño real)
-	local vp = frameGui.AbsoluteSize
-	if vp.X <= 0 or vp.Y <= 0 then
-		vp = camera.ViewportSize
-	end
+	local vp = screenSize()
 	if vp.X <= 0 or vp.Y <= 0 then
 		return
 	end
@@ -1178,7 +1256,7 @@ local function layoutScreen()
 		w = vp.X
 		local size = math.clamp(vp.X * 0.16, 52, 84)
 		-- la zona segura comparada con la pantalla entera
-		local screenTop = frameGui.AbsolutePosition.Y
+		local screenTop = screenMeasure.AbsolutePosition.Y
 		local safeTop = math.clamp(safeProbe.AbsolutePosition.Y - screenTop, 0, vp.Y * 0.1)
 		local safeBottom = math.clamp((screenTop + vp.Y) - (safeProbe.AbsolutePosition.Y + safeProbe.AbsoluteSize.Y), 0, vp.Y * 0.045) -- (la barra de inicio del iPhone: ~34 px)
 		local top = math.max(safeTop + 6, 44)
@@ -9183,7 +9261,8 @@ end
 		if menu.isOpen() then
 			-- se apagan las otras pantallas del juego (avisos, diálogos, HUD)
 			for _, g in player.PlayerGui:GetChildren() do
-				if g:IsA("ScreenGui") and g.Name ~= "Menu" and g.Name ~= "Oscuridad" and g.Name ~= "Marco" and g.Enabled then
+				if (g:IsA("ScreenGui") or g:GetAttribute("CapaDePantalla")) and g.Name ~= "Menu" and g.Name ~= "Oscuridad" and g.Name ~= "Marco"
+					and g ~= screenMeasure and g ~= safeProbe and g.Enabled then
 					g.Enabled = false
 					g:SetAttribute("ApagadaPorMenu", true)
 				end
