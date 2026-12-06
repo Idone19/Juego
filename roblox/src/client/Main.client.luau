@@ -663,8 +663,8 @@ for i = 1, 2 do
 		img.Image = Config.IMAGES.MarcoOjos
 		-- (más fuerte que en un ScreenGui: en la lámina del mundo los oscuros se ven
 		-- más apagados; así queda como antes)
-		img.ImageColor3 = Color3.fromRGB(150, 45, 45)
-		img.ImageTransparency = 0.1
+		img.ImageColor3 = Color3.fromRGB(125, 38, 38)
+		img.ImageTransparency = 0.35
 		img.ScaleType = Enum.ScaleType.Tile
 		img.TileSize = UDim2.fromOffset(170, 170)
 		img.Size = UDim2.fromScale(1, 1)
@@ -704,7 +704,7 @@ local function tapKey(obj: GuiObject, keyFn: () -> Enum.KeyCode?): TextButton
 	b.Size = UDim2.fromScale(1, 1)
 	b.ZIndex = obj.ZIndex + 1
 	b.Parent = obj
-	b.Activated:Connect(function()
+	Pantalla.onTap(b, function()
 		local k = keyFn()
 		if k and virtualKeys.press then
 			virtualKeys.press(k)

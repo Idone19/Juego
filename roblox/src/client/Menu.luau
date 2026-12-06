@@ -212,7 +212,7 @@ function Menu.new(opts)
 		b.MouseEnter:Connect(function()
 			p.focus = index
 		end)
-		b.MouseButton1Click:Connect(function()
+		Pantalla.onTap(b, function()
 			p.focus = index
 			fire()
 		end)

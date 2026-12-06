@@ -266,14 +266,14 @@ function Ventana.new(soundId: string)
 		b.MouseEnter:Connect(function()
 			focus = i
 		end)
-		b.MouseButton1Click:Connect(function()
+		Pantalla.onTap(b, function()
 			focus = i
 			pick(i)
 		end)
 		return entry
 	end
 
-	closeBox.MouseButton1Click:Connect(function()
+	Pantalla.onTap(closeBox, function()
 		if open and not busy then
 			api.close()
 		end

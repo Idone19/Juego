@@ -115,4 +115,20 @@ function Pantalla.gui(name: string, order: number): SurfaceGui
 	return g
 end
 
+-- Tocar o clickear un botón de la lámina. (En una SurfaceGui, Activated y
+-- MouseButton1Click no siempre llegan con el dedo en el celular; InputBegan sí,
+-- como en los botones de moverse.)
+function Pantalla.onTap(button: GuiObject, fn: () -> ())
+	local last = 0
+	button.InputBegan:Connect(function(input)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+			if os.clock() - last > 0.25 then
+				last = os.clock()
+				fn()
+			end
+		end
+	end)
+end
+
 return Pantalla
