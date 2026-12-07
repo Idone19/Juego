@@ -9164,21 +9164,18 @@ end
 					b.BackgroundColor3 = Color3.fromRGB(14, 4, 4)
 				end
 			end
-			-- (el ícono de adentro también recibe el toque: se escucha en los dos)
+			-- los toques los detecta Pantalla (en la lámina los botones pierden toques);
+			-- el ícono de adentro también cuenta como el botón
+			local function press()
+				if not down then
+					down = true
+					virtualKeys.held[key] = true
+					b.BackgroundColor3 = Color3.fromRGB(110, 10, 10)
+					pressKey(key)
+				end
+			end
 			for _, target in { b, icon } do
-				target.InputBegan:Connect(function(input)
-					if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) and not down then
-						down = true
-						virtualKeys.held[key] = true
-						b.BackgroundColor3 = Color3.fromRGB(110, 10, 10)
-						pressKey(key)
-					end
-				end)
-				target.InputEnded:Connect(function(input)
-					if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-						release()
-					end
-				end)
+				Pantalla.onHold(target, press, release)
 			end
 			return { button = b, release = release, icon = icon }
 		end

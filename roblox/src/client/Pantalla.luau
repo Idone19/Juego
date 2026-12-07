@@ -115,20 +115,112 @@ function Pantalla.gui(name: string, order: number): SurfaceGui
 	return g
 end
 
--- Tocar o clickear un botón de la lámina. (En una SurfaceGui, Activated y
--- MouseButton1Click no siempre llegan con el dedo en el celular; InputBegan sí,
--- como en los botones de moverse.)
-function Pantalla.onTap(button: GuiObject, fn: () -> ())
-	local last = 0
-	button.InputBegan:Connect(function(input)
-		local t = input.UserInputType
-		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
-			if os.clock() - last > 0.25 then
-				last = os.clock()
-				fn()
-			end
+-- Tocar o clickear un botón de la lámina. En el celular el toque NO llega bien a
+-- los botones de una SurfaceGui, así que los toques los detecta el juego: con cada
+-- dedo que toca la pantalla se busca qué botón de la lámina quedó debajo (el de
+-- la capa de más arriba) y se activa. El mouse sigue usando el clic normal.
+local taps: { any } = {}
+local holding: { [InputObject]: any } = {}
+
+local function fire(t)
+	if os.clock() - t.last > 0.25 then
+		t.last = os.clock()
+		t.fn()
+	end
+end
+
+local function register(t)
+	table.insert(taps, t)
+	t.button.Destroying:Connect(function()
+		local i = table.find(taps, t)
+		if i then
+			table.remove(taps, i)
 		end
 	end)
 end
+
+function Pantalla.onTap(button: GuiObject, fn: () -> ())
+	local t = { button = button, fn = fn, last = 0 }
+	register(t)
+	button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			fire(t)
+		end
+	end)
+end
+
+-- botón que se mantiene apretado (▲ ▼ ◄ ► ...): onDown al apoyar el dedo, onUp al soltarlo
+function Pantalla.onHold(button: GuiObject, onDown: () -> (), onUp: () -> ())
+	local t = { button = button, down = onDown, up = onUp, last = 0 }
+	register(t)
+	button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 and not holding[input] then
+			holding[input] = t
+			onDown()
+		end
+	end)
+end
+
+-- ¿se ve de verdad? (él, todos sus padres y su capa)
+local function shown(obj: Instance): (boolean, number)
+	local z = 0
+	local o: Instance? = obj
+	while o do
+		if o:IsA("GuiObject") and not o.Visible then
+			return false, 0
+		elseif o:IsA("SurfaceGui") then
+			return o.Enabled, o.ZOffset
+		end
+		o = o.Parent
+	end
+	return false, z
+end
+
+game:GetService("UserInputService").InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	-- la posición del toque en píxeles de la lámina
+	local p = Vector2.new(input.Position.X, input.Position.Y) - measure.AbsolutePosition
+	local best, bestZ, bestI = nil, -math.huge, -math.huge
+	for _, t in taps do
+		local b = t.button
+		local a, sz = b.AbsolutePosition, b.AbsoluteSize
+		if p.X >= a.X and p.Y >= a.Y and p.X <= a.X + sz.X and p.Y <= a.Y + sz.Y then
+			local ok, layer = shown(b)
+			if ok and (layer > bestZ or (layer == bestZ and b.ZIndex > bestI)) then
+				best, bestZ, bestI = t, layer, b.ZIndex
+			end
+		end
+	end
+	if best then
+		if best.down then
+			holding[input] = best
+			best.down()
+		else
+			fire(best)
+		end
+	end
+end)
+
+-- al levantar el dedo (o soltar el clic) se suelta el botón que tenía apretado
+local function lift(input: InputObject)
+	local t = holding[input]
+	if t then
+		holding[input] = nil
+		t.up()
+	elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+		for i, h in holding do
+			if i.UserInputType == Enum.UserInputType.MouseButton1 then
+				holding[i] = nil
+				h.up()
+			end
+		end
+	end
+end
+game:GetService("UserInputService").InputEnded:Connect(lift)
+game:GetService("UserInputService").TouchEnded:Connect(function(input)
+	lift(input)
+end)
 
 return Pantalla
