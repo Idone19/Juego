@@ -841,17 +841,19 @@ Config.MENU_SONIDOS = {
 }
 
 -- Donaciones: cada monto es un producto de desarrollador (crearlos es gratis).
--- product = 0 mientras el juego no esté publicado; cuando se publique se
--- crean los productos y se ponen sus números acá.
+-- A diferencia de un gamepass, un producto de desarrollador se puede comprar
+-- todas las veces que se quiera: se puede donar el mismo monto una y otra vez.
+-- (Creados en el panel de creador, con "Precios administrados" apagado para que
+-- el monto sea el mismo en todos los países.)
 Config.DONACIONES = {
-	{ robux = 5, product = 0 },
-	{ robux = 10, product = 0 },
-	{ robux = 50, product = 0 },
-	{ robux = 100, product = 0 },
-	{ robux = 1000, product = 0 },
-	{ robux = 10000, product = 0 },
-	{ robux = 100000, product = 0 },
-	{ robux = 1000000, product = 0 },
+	{ robux = 5, product = 3741792691 },
+	{ robux = 10, product = 3741792801 },
+	{ robux = 50, product = 3741792980 },
+	{ robux = 100, product = 3741793136 },
+	{ robux = 1000, product = 3741793243 },
+	{ robux = 10000, product = 3741793299 },
+	{ robux = 100000, product = 3741793357 },
+	{ robux = 1000000, product = 3741793420 },
 }
 
 -- ─────────────────────────────────────────────────────────────
