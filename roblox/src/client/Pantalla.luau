@@ -3,38 +3,58 @@
 -- Las capturas de Roblox (fotos y videos para Momentos) no graban la interfaz
 -- normal (ScreenGui) ni las SurfaceGui "siempre encima" (AlwaysOnTop). Por eso
 -- TODA la interfaz del juego (oscuridad, linterna, HUD, menú, botones, sustos,
--- muerte, tienda...) se dibuja en una lámina invisible pegada delante de la
+-- muerte, tienda...) se DIBUJA en una lámina invisible pegada delante de la
 -- cámara: para el jugador se ve igual que una pantalla, pero Roblox la graba
--- como parte del mundo. Los toques y clics funcionan igual (SurfaceGui en
--- PlayerGui con Adornee). Probado con capturas reales de CaptureService en Studio.
+-- como parte del mundo. Probado con capturas reales de CaptureService en Studio.
+--
+-- · La lámina cubre la pantalla entera (sus esquinas salen de la cámara misma),
+--   en horizontal y en vertical, incluida la zona de la muesca.
+-- · Va casi pegada a la cámara (apenas pasando el plano cercano, 0.1): así ninguna
+--   pared ni objeto se mete entre la cámara y la interfaz al girar o mirar atrás.
+-- · Los toques y clics NO van a la lámina (en el celular se pierden): cada botón
+--   tiene un gemelo invisible en una ScreenGui normal, justo encima, que recibe el
+--   toque como cualquier botón de Roblox. Ese gemelo no se ve ni sale en capturas.
 -- ─────────────────────────────────────────────────────────────
 local Players = game:GetService("Players")
 local GuiService = game:GetService("GuiService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
+local playerGui = player:WaitForChild("PlayerGui")
 
 local Pantalla = {}
 
--- studs delante de la cámara. Cerca para que nada del pasillo quede en el medio,
--- pero no pegada al plano cercano (0.1): los clics y toques salen desde ahí y no
--- detectan algo que está casi encima
-local DIST = 0.5
+-- studs delante de la cámara: apenas pasando el plano cercano (0.1)
+local DIST = 0.115
 
--- mide el tamaño real de la pantalla entera (lo que ocupa un ScreenGui sin márgenes)
+-- (se sigue usando para medir la zona segura del teléfono)
 local measure = Instance.new("ScreenGui")
 measure.Name = "MedidaPantalla"
 measure.IgnoreGuiInset = true
 measure.ScreenInsets = Enum.ScreenInsets.None
 measure.ResetOnSpawn = false
-measure.Parent = player:WaitForChild("PlayerGui")
+measure.Parent = playerGui
 Pantalla.measure = measure
+
+-- los gemelos invisibles de los botones (para tocar y clickear)
+local touchGui = Instance.new("ScreenGui")
+touchGui.Name = "ToquesPantalla"
+touchGui.IgnoreGuiInset = true
+touchGui.ScreenInsets = Enum.ScreenInsets.None
+touchGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
+touchGui.DisplayOrder = 100
+touchGui.ResetOnSpawn = false
+touchGui.Parent = playerGui
+Pantalla.touchGui = touchGui
 
 local sheet = Instance.new("Part")
 sheet.Name = "PantallaMundo"
 sheet.Anchored = true
 sheet.CanCollide = false
 sheet.CanTouch = false
+sheet.CanQuery = false -- (nadie la clickea: los toques van a los gemelos)
 sheet.CastShadow = false
 sheet.Transparency = 1
 sheet.Size = Vector3.new(1, 1, 0.001)
@@ -43,25 +63,29 @@ Pantalla.sheet = sheet
 
 local guis: { SurfaceGui } = {}
 
+-- el tamaño de la interfaz = la pantalla entera (Roblox dibuja el mundo también
+-- detrás de la muesca y la barra de inicio, aunque la "vista" de la cámara sea menor)
 function Pantalla.size(): Vector2
-	local vp = measure.AbsoluteSize
-	if vp.X <= 0 or vp.Y <= 0 then
-		vp = camera.ViewportSize
+	local s = measure.AbsoluteSize
+	if s.X <= 0 or s.Y <= 0 then
+		s = camera.ViewportSize
 	end
-	return vp
+	if s.X <= 0 or s.Y <= 0 then
+		s = Vector2.new(800, 600)
+	end
+	return s
 end
 
--- pone la lámina justo delante de la cámara, cubriendo exactamente la pantalla.
--- Las esquinas se proyectan con la cámara misma (no con la cuenta del FOV), y las
--- posiciones de la interfaz se pasan a coordenadas de la vista 3D sumándoles el
--- margen de la barra de arriba de Roblox: así calza píxel por píxel.
+-- dónde empieza la pantalla, en coordenadas de ScreenGui (las de los toques)
+function Pantalla.origin(): Vector2
+	return measure.AbsolutePosition
+end
+
 local function place()
 	local vp = Pantalla.size()
-	if vp.X <= 0 or vp.Y <= 0 then
-		return
-	end
-	local origin = measure.AbsolutePosition + GuiService:GetGuiInset()
 	local cf = camera.CFrame
+	-- (coordenadas de ScreenGui -> de la vista de la cámara: se suma la barra de arriba)
+	local o = measure.AbsolutePosition + GuiService:GetGuiInset()
 	local function corner(px: number, py: number): Vector3?
 		local dir = cf:VectorToObjectSpace(camera:ViewportPointToRay(px, py, 0).Direction)
 		if dir.Z > -1e-4 then
@@ -69,8 +93,8 @@ local function place()
 		end
 		return dir * (DIST / -dir.Z)
 	end
-	local tl = corner(origin.X, origin.Y)
-	local br = corner(origin.X + vp.X, origin.Y + vp.Y)
+	local tl = corner(o.X, o.Y)
+	local br = corner(o.X + vp.X, o.Y + vp.Y)
 	if not tl or not br then
 		return
 	end
@@ -108,62 +132,136 @@ function Pantalla.gui(name: string, order: number): SurfaceGui
 	g.ZOffset = order
 	g.ClipsDescendants = true
 	g.ResetOnSpawn = false
+	g.Active = false
 	g:SetAttribute("CapaDePantalla", true)
-	g.Parent = player:WaitForChild("PlayerGui")
+	g.Parent = playerGui
 	table.insert(guis, g)
 	place()
 	return g
 end
 
--- Tocar o clickear un botón de la lámina. En el celular el toque NO llega bien a
--- los botones de una SurfaceGui, así que los toques los detecta el juego: con cada
--- dedo que toca la pantalla se busca qué botón de la lámina quedó debajo (el de
--- la capa de más arriba) y se activa. El mouse sigue usando el clic normal.
-local taps: { any } = {}
-local holding: { [InputObject]: any } = {}
+-- ── Gemelos invisibles ──
+type Twin = { button: GuiObject, proxy: GuiObject, fn: (() -> ())?, down: (() -> ())?, up: (() -> ())?, last: number, scroll: boolean? }
+local twins: { Twin } = {}
+local holding: { [InputObject]: Twin } = {}
 
-local function fire(t)
-	if os.clock() - t.last > 0.25 then
-		t.last = os.clock()
-		t.fn()
+local function isPress(input: InputObject): boolean
+	return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
+end
+
+local function twinFor(button: GuiObject, proxyClass: string?): Twin
+	local proxy = Instance.new(proxyClass or "TextButton") :: any
+	proxy.Name = button.Name
+	proxy.BackgroundTransparency = 1
+	proxy.BorderSizePixel = 0
+	proxy.Visible = false
+	if proxy:IsA("TextButton") then
+		proxy.Text = ""
+		proxy.AutoButtonColor = false
 	end
-end
-
-local function register(t)
-	table.insert(taps, t)
-	t.button.Destroying:Connect(function()
-		local i = table.find(taps, t)
+	proxy.Parent = touchGui
+	local t: Twin = { button = button, proxy = proxy, last = 0 }
+	table.insert(twins, t)
+	button.Destroying:Connect(function()
+		local i = table.find(twins, t)
 		if i then
-			table.remove(taps, i)
+			table.remove(twins, i)
 		end
+		for input, h in holding do
+			if h == t then
+				holding[input] = nil
+				if t.up then
+					t.up()
+				end
+			end
+		end
+		proxy:Destroy()
 	end)
+	return t
 end
 
+-- tocar o clickear un botón de la lámina
 function Pantalla.onTap(button: GuiObject, fn: () -> ())
-	local t = { button = button, fn = fn, last = 0 }
-	register(t)
-	button.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			fire(t)
+	local t = twinFor(button)
+	t.fn = fn
+	t.proxy.InputBegan:Connect(function(input)
+		if isPress(input) and os.clock() - t.last > 0.25 then
+			t.last = os.clock()
+			fn()
 		end
 	end)
 end
 
--- botón que se mantiene apretado (▲ ▼ ◄ ► ...): onDown al apoyar el dedo, onUp al soltarlo
+-- botón que se mantiene apretado (▲ ▼ ◄ ► ...): onDown al apoyar, onUp al soltar
 function Pantalla.onHold(button: GuiObject, onDown: () -> (), onUp: () -> ())
-	local t = { button = button, down = onDown, up = onUp, last = 0 }
-	register(t)
-	button.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 and not holding[input] then
+	local t = twinFor(button)
+	t.down, t.up = onDown, onUp
+	t.proxy.InputBegan:Connect(function(input)
+		if isPress(input) and not holding[input] then
 			holding[input] = t
 			onDown()
 		end
 	end)
+	t.proxy.InputEnded:Connect(function(input)
+		if isPress(input) then
+			for i, h in holding do
+				if h == t and (i == input or i.UserInputType == input.UserInputType) then
+					holding[i] = nil
+					onUp()
+				end
+			end
+		end
+	end)
 end
+
+-- el mouse encima de un botón (para marcar la opción en los menús)
+function Pantalla.onHover(button: GuiObject, fn: () -> ())
+	for _, t in twins do
+		if t.button == button then
+			t.proxy.MouseEnter:Connect(fn)
+			return
+		end
+	end
+	local t = twinFor(button)
+	t.proxy.MouseEnter:Connect(fn)
+end
+
+-- una lista que se desliza (la rueda o el dedo mueven al gemelo; la lámina lo copia)
+function Pantalla.onScroll(scroll: ScrollingFrame)
+	local t = twinFor(scroll, "ScrollingFrame")
+	local proxy = t.proxy :: ScrollingFrame
+	proxy.ScrollBarImageTransparency = 1
+	proxy.ScrollBarThickness = 0
+	proxy.ScrollingDirection = scroll.ScrollingDirection
+	t.scroll = true
+end
+
+-- al levantar el dedo (o soltar el clic) se suelta el botón que tenía apretado
+local function lift(input: InputObject)
+	local t = holding[input]
+	if t then
+		holding[input] = nil
+		if t.up then
+			t.up()
+		end
+	end
+	-- (por si el aviso de "soltó" llega con otro objeto: se sueltan los toques ya terminados)
+	for i, h in holding do
+		if i.UserInputState == Enum.UserInputState.End or i.UserInputState == Enum.UserInputState.Cancel then
+			holding[i] = nil
+			if h.up then
+				h.up()
+			end
+		end
+	end
+end
+UserInputService.InputEnded:Connect(lift)
+UserInputService.TouchEnded:Connect(function(input)
+	lift(input)
+end)
 
 -- ¿se ve de verdad? (él, todos sus padres y su capa)
 local function shown(obj: Instance): (boolean, number)
-	local z = 0
 	local o: Instance? = obj
 	while o do
 		if o:IsA("GuiObject") and not o.Visible then
@@ -173,54 +271,60 @@ local function shown(obj: Instance): (boolean, number)
 		end
 		o = o.Parent
 	end
-	return false, z
+	return false, 0
 end
 
-game:GetService("UserInputService").InputBegan:Connect(function(input)
-	if input.UserInputType ~= Enum.UserInputType.Touch then
-		return
+-- cada cuadro, cada gemelo se pone justo encima de su botón (y se apaga si no se ve)
+local lastSize, lastPos = Vector2.zero, Vector2.zero
+RunService.RenderStepped:Connect(function()
+	-- al girar el celular (o cambiar la ventana) la medida de la pantalla llega un
+	-- instante después: se revisa cada cuadro para que la lámina nunca quede vieja
+	local size, pos = Pantalla.size(), measure.AbsolutePosition
+	if size ~= lastSize or pos ~= lastPos then
+		lastSize, lastPos = size, pos
+		place()
 	end
-	-- la posición del toque en píxeles de la lámina
-	local p = Vector2.new(input.Position.X, input.Position.Y) - measure.AbsolutePosition
-	local best, bestZ, bestI = nil, -math.huge, -math.huge
-	for _, t in taps do
-		local b = t.button
-		local a, sz = b.AbsolutePosition, b.AbsoluteSize
-		if p.X >= a.X and p.Y >= a.Y and p.X <= a.X + sz.X and p.Y <= a.Y + sz.Y then
-			local ok, layer = shown(b)
-			if ok and (layer > bestZ or (layer == bestZ and b.ZIndex > bestI)) then
-				best, bestZ, bestI = t, layer, b.ZIndex
-			end
-		end
-	end
-	if best then
-		if best.down then
-			holding[input] = best
-			best.down()
-		else
-			fire(best)
-		end
-	end
-end)
-
--- al levantar el dedo (o soltar el clic) se suelta el botón que tenía apretado
-local function lift(input: InputObject)
-	local t = holding[input]
-	if t then
-		holding[input] = nil
-		t.up()
-	elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
-		for i, h in holding do
-			if i.UserInputType == Enum.UserInputType.MouseButton1 then
-				holding[i] = nil
+	for i, h in holding do
+		if i.UserInputState == Enum.UserInputState.End or i.UserInputState == Enum.UserInputState.Cancel then
+			holding[i] = nil
+			if h.up then
 				h.up()
 			end
 		end
 	end
-end
-game:GetService("UserInputService").InputEnded:Connect(lift)
-game:GetService("UserInputService").TouchEnded:Connect(function(input)
-	lift(input)
+	local offset = Pantalla.origin() - touchGui.AbsolutePosition
+	for _, t in twins do
+		local b, proxy = t.button, t.proxy :: any
+		local ok, layer = shown(b)
+		if ok then
+			local a, s = b.AbsolutePosition, b.AbsoluteSize
+			proxy.Position = UDim2.fromOffset(a.X + offset.X, a.Y + offset.Y)
+			proxy.Size = UDim2.fromOffset(s.X, s.Y)
+			proxy.ZIndex = layer * 50 + math.clamp(b.ZIndex, 0, 49)
+			if t.scroll then
+				local sf = b :: ScrollingFrame
+				local canvas = sf.AbsoluteCanvasSize
+				proxy.CanvasSize = UDim2.fromOffset(canvas.X, canvas.Y)
+				sf.CanvasPosition = proxy.CanvasPosition
+				proxy.ZIndex = layer * 50 -- (debajo de los botones de su capa)
+			end
+		elseif t.scroll then
+			proxy.CanvasPosition = (b :: ScrollingFrame).CanvasPosition
+		end
+		if proxy.Visible ~= ok then
+			proxy.Visible = ok
+			if not ok then
+				for input, h in holding do
+					if h == t then
+						holding[input] = nil
+						if t.up then
+							t.up()
+						end
+					end
+				end
+			end
+		end
+	end
 end)
 
 return Pantalla

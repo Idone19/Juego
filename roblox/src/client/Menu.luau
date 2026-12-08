@@ -209,12 +209,12 @@ function Menu.new(opts)
 		local entry = { button = b, label = label, mark = mark, run = fire, x = 0, shift = math.round(size * 1.05) + 8 }
 		table.insert(p.items, entry)
 		local index = #p.items
-		b.MouseEnter:Connect(function()
-			p.focus = index
-		end)
 		Pantalla.onTap(b, function()
 			p.focus = index
 			fire()
+		end)
+		Pantalla.onHover(b, function()
+			p.focus = index
 		end)
 		return entry
 	end
@@ -382,6 +382,7 @@ function Menu.new(opts)
 		scroll.CanvasSize = UDim2.new()
 		scroll.LayoutOrder = nextOrder()
 		scroll.Parent = p
+		Pantalla.onScroll(scroll)
 		column(scroll, 0)
 		local status = words(scroll, nil, 16, DIM)
 
@@ -728,14 +729,22 @@ function Menu.new(opts)
 			h = w / SCREEN_ASPECT
 		end
 		local x, y = (vp.X - w) / 2, (vp.Y - h) / 2
-		-- celular en vertical: la zona del menú va centrada dentro de la vista del juego
-		if opts.gameView and vp.Y > vp.X then
-			local gp, gs = opts.gameView()
-			x, y = gp.X, gp.Y + (gs.Y - h) / 2
+		local s = h / 600
+		root.Position = UDim2.fromOffset(0, 0)
+		-- celular en vertical: el menú ocupa toda la vista del juego, con la letra
+		-- lo más grande que entre a lo ancho, y centrado de arriba a abajo
+		if vp.Y > vp.X then
+			local gp, gs = Vector2.zero, vp
+			if opts.gameView then
+				gp, gs = opts.gameView()
+			end
+			x, y, w, h = gp.X, gp.Y, gs.X, gs.Y
+			s = math.min(w / 520, h / 600)
+			root.Position = UDim2.fromOffset(0, math.floor(math.max(0, (h - 600 * s) / 2)))
 		end
 		view.Position = UDim2.fromOffset(math.floor(x), math.floor(y))
 		view.Size = UDim2.fromOffset(w, h)
-		scale.Scale = h / 600
+		scale.Scale = s
 
 		-- el título casi quieto; cada tanto el fantasma rojo se corre (como una cinta gastada)
 		local t = os.clock() - t0

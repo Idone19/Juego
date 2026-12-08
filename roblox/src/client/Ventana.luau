@@ -263,12 +263,12 @@ function Ventana.new(soundId: string)
 		local entry = { button = b, label = l, enabled = enabled, dot = dot }
 		table.insert(buttons, entry)
 		local i = #buttons
-		b.MouseEnter:Connect(function()
-			focus = i
-		end)
 		Pantalla.onTap(b, function()
 			focus = i
 			pick(i)
+		end)
+		Pantalla.onHover(b, function()
+			focus = i
 		end)
 		return entry
 	end

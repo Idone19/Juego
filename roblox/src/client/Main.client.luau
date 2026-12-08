@@ -1254,7 +1254,7 @@ local function layoutScreen()
 		w = vp.X
 		local size = math.clamp(vp.X * 0.16, 52, 84)
 		-- la zona segura comparada con la pantalla entera
-		local screenTop = screenMeasure.AbsolutePosition.Y
+		local screenTop = Pantalla.origin().Y -- (arriba de la pantalla)
 		local safeTop = math.clamp(safeProbe.AbsolutePosition.Y - screenTop, 0, vp.Y * 0.1)
 		local safeBottom = math.clamp((screenTop + vp.Y) - (safeProbe.AbsolutePosition.Y + safeProbe.AbsoluteSize.Y), 0, vp.Y * 0.045) -- (la barra de inicio del iPhone: ~34 px)
 		local top = math.max(safeTop + 6, 44)
@@ -9174,9 +9174,7 @@ end
 					pressKey(key)
 				end
 			end
-			for _, target in { b, icon } do
-				Pantalla.onHold(target, press, release)
-			end
+			Pantalla.onHold(b, press, release)
 			return { button = b, release = release, icon = icon }
 		end
 		local forward = touchButton("▲", Enum.KeyCode.W)
@@ -9261,7 +9259,7 @@ end
 			-- se apagan las otras pantallas del juego (avisos, diálogos, HUD)
 			for _, g in player.PlayerGui:GetChildren() do
 				if (g:IsA("ScreenGui") or g:GetAttribute("CapaDePantalla")) and g.Name ~= "Menu" and g.Name ~= "Oscuridad" and g.Name ~= "Marco"
-					and g ~= screenMeasure and g ~= safeProbe and g.Enabled then
+					and g ~= screenMeasure and g ~= safeProbe and g ~= Pantalla.touchGui and g.Enabled then
 					g.Enabled = false
 					g:SetAttribute("ApagadaPorMenu", true)
 				end
